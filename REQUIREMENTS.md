@@ -12,6 +12,8 @@
 - Provide `LVSRequest.designObjectReference()` for top-cell addressing.
 - Preserve blocked and mismatch states; never collapse extraction failure or
   incomplete readiness into `match`.
+- Require cancellable backends in the default runtime. Timeout and cancellation
+  must cancel and drain backend work before returning a terminal result.
 
 ## Non-goals
 
@@ -22,6 +24,7 @@
 
 ## Verification
 
-`swift build` must pass. LVS tests must continue to cover parser boundaries,
-graph matching budgets, native extraction, external adapters, persistence,
-assessment evidence, ToolQualification handoff, and fail-closed diagnostics.
+`swift build` must pass. Timeout-bounded Xcode package tests must continue to
+cover parser boundaries, graph matching budgets, native extraction, external
+adapters, persistence, cooperative cancellation, assessment evidence,
+ToolQualification handoff, and fail-closed diagnostics.

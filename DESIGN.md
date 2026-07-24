@@ -20,8 +20,16 @@ flowchart TD
 
 `LVSExecuting` refines `CircuiteFoundation.Engine` with
 `LVSRequest`/`LVSExecutionResult`. `DefaultLVSEngine.execute` delegates to the
-existing `run` path so timeout, cancellation, extraction, waiver, and
-persistence behavior remains unchanged.
+same `run` path used by direct callers. Runtime backend injection accepts only
+`LVSCancellableBackend`; a plain `LVSBackend` cannot be registered in the
+default engine because it cannot satisfy the timeout contract.
+
+Backend execution and the deadline race use structured concurrency. On timeout
+or parent cancellation the engine cancels the backend task and drains it before
+returning control, so no detached LVS operation can continue mutating output
+after the caller receives a terminal result. Backend implementations must
+cooperate with task cancellation and the supplied
+`LVSExecutionCancellationCheck`.
 
 The domain result retains its fail-closed verdict, diagnostics, correspondence,
 and artifact manifest directly. No projection silently hashes or blesses an

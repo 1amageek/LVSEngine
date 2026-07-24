@@ -89,6 +89,15 @@ The public runtime boundary is `LVSExecuting`. `DefaultLVSEngine` provides the
 standard composition, while backend and artifact persistence implementations remain
 injectable through protocols.
 
+`DefaultLVSEngine` accepts only `LVSCancellableBackend` implementations.
+Timeout is a positive finite number of seconds. The engine races the backend
+against the deadline with a structured task group, cancels the losing task, and
+does not return until the cancelled backend task has drained. This prevents a
+timed-out backend from continuing to write reports after the caller has
+observed failure. Custom backends must check both Swift task cancellation and
+the supplied `LVSExecutionCancellationCheck`; non-cancellable `LVSBackend`
+implementations remain usable only outside this default runtime composition.
+
 ## Requirements
 
 - Swift 6.3 or later
@@ -148,6 +157,10 @@ case .blocked:
 `LVSExecutionResult` contains the typed result, mandatory execution provenance,
 and URLs for persisted reports, manifests, correspondence, extraction evidence,
 and transform ledgers when available.
+
+Timeout, cancellation, and backend failure remain typed failures. They are not
+converted to an empty or successful LVS result, and cancellation is complete
+before `DefaultLVSEngine` returns.
 
 ## Command-line usage
 
