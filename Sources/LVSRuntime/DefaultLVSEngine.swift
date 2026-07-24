@@ -7,16 +7,16 @@ import LVSExtractionAdapters
 import LVSPersistence
 
 public struct DefaultLVSEngine: LVSExecuting {
-    private let backends: [String: any LVSBackend]
+    private let backends: [String: any LVSCancellableBackend]
     private let layoutNetlistExtractor: (any LVSLayoutNetlistExtracting)?
     private let store: any LVSArtifactPersisting
 
     public init(
-        backend: (any LVSBackend)? = NetgenLVSAdapter.locate(),
+        backend: (any LVSCancellableBackend)? = NetgenLVSAdapter.locate(),
         layoutNetlistExtractor: (any LVSLayoutNetlistExtracting)? = MagicLayoutNetlistExtractor.locate(),
         store: any LVSArtifactPersisting = LVSArtifactStore()
     ) {
-        var backends: [any LVSBackend] = [NativeLVSBackend(), LayoutGDSLVSBackend()]
+        var backends: [any LVSCancellableBackend] = [NativeLVSBackend(), LayoutGDSLVSBackend()]
         if let backend {
             backends.append(backend)
         }
@@ -24,11 +24,11 @@ public struct DefaultLVSEngine: LVSExecuting {
     }
 
     public init(
-        backends: [any LVSBackend],
+        backends: [any LVSCancellableBackend],
         layoutNetlistExtractor: (any LVSLayoutNetlistExtracting)? = MagicLayoutNetlistExtractor.locate(),
         store: any LVSArtifactPersisting = LVSArtifactStore()
     ) {
-        var backendsByID: [String: any LVSBackend] = [:]
+        var backendsByID: [String: any LVSCancellableBackend] = [:]
         for backend in backends {
             backendsByID[backend.backendID] = backend
         }
@@ -328,73 +328,64 @@ public struct DefaultLVSEngine: LVSExecuting {
     }
 
     private func runBackend(
-        _ backend: any LVSBackend,
+        _ backend: any LVSCancellableBackend,
         request: LVSRequest,
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> LVSExecutionResult {
-        guard request.options.timeoutSeconds > 0 else {
-            throw LVSError.invalidInput("LVS timeoutSeconds must be greater than zero.")
+        guard request.options.timeoutSeconds.isFinite,
+              request.options.timeoutSeconds > 0 else {
+            throw LVSError.invalidInput("LVS timeoutSeconds must be positive finite seconds.")
         }
-        return try await withThrowingTaskGroup(of: LVSExecutionResult.self) { group in
-            group.addTask {
-                if let cancellableBackend = backend as? any LVSCancellableBackend {
-                    return try await cancellableBackend.run(
-                        request,
-                        cancellationCheck: cancellationCheck
-                    )
-                }
-                return try await backend.run(request)
-            }
-            group.addTask {
-                try await Task.sleep(for: .seconds(request.options.timeoutSeconds))
-                throw LVSError.timedOut(
-                    "Backend \(backend.backendID) exceeded \(request.options.timeoutSeconds) seconds."
-                )
-            }
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else {
-                throw LVSError.backendFailed("LVS backend produced no result.")
-            }
-            guard result.result.backendID == backend.backendID else {
-                throw LVSError.backendFailed(
-                    "Backend '\(backend.backendID)' returned result backend ID '\(result.result.backendID)'."
-                )
-            }
-            let expectedImplementationID = LVSExecutionProvenance.implementationID(for: backend.backendID)
-            let producer = result.provenance.producer
-            let expectedImplementationVersion: String
-            let expectedImplementationBuild: String
-            if let netgen = backend as? NetgenLVSAdapter {
-                expectedImplementationVersion = netgen.toolchain.toolVersion
-                expectedImplementationBuild = try netgen.currentExecutableDigest()
-            } else {
-                expectedImplementationVersion = LVSExecutionProvenance.implementationVersion(
-                    for: backend.backendID
-                )
-                expectedImplementationBuild = try LVSExecutionProvenance.currentExecutableDigest()
-            }
-            guard producer.kind == .engine,
-                  producer.identifier == expectedImplementationID,
-                  producer.version == expectedImplementationVersion,
-                  producer.build == expectedImplementationBuild else {
-                throw LVSError.backendFailed(
-                    "Backend '\(backend.backendID)' returned an execution producer that does not match its implementation identity and executable digest."
-                )
-            }
-            guard result.provenance.invocation != nil,
-                  result.provenance.environment != nil else {
-                throw LVSError.backendFailed(
-                    "Backend '\(backend.backendID)' returned incomplete execution provenance."
-                )
-            }
-            if !request.executionInputArtifacts.isEmpty,
-               result.provenance.inputs != request.executionInputArtifacts {
-                throw LVSError.backendFailed(
-                    "Backend '\(backend.backendID)' returned execution provenance for different input artifacts."
-                )
-            }
-            return result
+        let result = try await LVSBackendDeadlineRace().run(
+            timeoutSeconds: request.options.timeoutSeconds,
+            timeoutError: LVSError.timedOut(
+                "Backend \(backend.backendID) exceeded \(request.options.timeoutSeconds) seconds."
+            )
+        ) {
+            try await backend.run(
+                request,
+                cancellationCheck: cancellationCheck
+            )
         }
+        guard result.result.backendID == backend.backendID else {
+            throw LVSError.backendFailed(
+                "Backend '\(backend.backendID)' returned result backend ID '\(result.result.backendID)'."
+            )
+        }
+        let expectedImplementationID = LVSExecutionProvenance.implementationID(for: backend.backendID)
+        let producer = result.provenance.producer
+        let expectedImplementationVersion: String
+        let expectedImplementationBuild: String
+        if let netgen = backend as? NetgenLVSAdapter {
+            expectedImplementationVersion = netgen.toolchain.toolVersion
+            expectedImplementationBuild = try netgen.currentExecutableDigest()
+        } else {
+            expectedImplementationVersion = LVSExecutionProvenance.implementationVersion(
+                for: backend.backendID
+            )
+            expectedImplementationBuild = try LVSExecutionProvenance.currentExecutableDigest()
+        }
+        guard producer.kind == .engine,
+              producer.identifier == expectedImplementationID,
+              producer.version == expectedImplementationVersion,
+              producer.build == expectedImplementationBuild else {
+            throw LVSError.backendFailed(
+                "Backend '\(backend.backendID)' returned an execution producer that does not match its implementation identity and executable digest."
+            )
+        }
+        guard result.provenance.invocation != nil,
+              result.provenance.environment != nil else {
+            throw LVSError.backendFailed(
+                "Backend '\(backend.backendID)' returned incomplete execution provenance."
+            )
+        }
+        if !request.executionInputArtifacts.isEmpty,
+           result.provenance.inputs != request.executionInputArtifacts {
+            throw LVSError.backendFailed(
+                "Backend '\(backend.backendID)' returned execution provenance for different input artifacts."
+            )
+        }
+        return result
     }
 
     private func resolveLayoutNetlist(

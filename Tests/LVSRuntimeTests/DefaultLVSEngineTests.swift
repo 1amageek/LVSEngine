@@ -5,6 +5,31 @@ import Testing
 import LVSCore
 import LVSRuntime
 
+private protocol TestLVSCancellableBackend: LVSCancellableBackend {}
+
+private extension TestLVSCancellableBackend {
+    func run(
+        _ request: LVSRequest,
+        cancellationCheck: LVSExecutionCancellationCheck?
+    ) async throws -> LVSExecutionResult {
+        try Task.checkCancellation()
+        if try await cancellationCheck?() == true {
+            throw LVSError.cancelled("Test backend cancellation requested.")
+        }
+        let result = try await run(request)
+        try Task.checkCancellation()
+        return result
+    }
+}
+
+private actor CancellationProbe {
+    private(set) var wasCancelled = false
+
+    func recordCancellation() {
+        wasCancelled = true
+    }
+}
+
 @Suite("Default LVS engine")
 struct DefaultLVSEngineTests {
     @Test func backendDeadlineIsEnforced() async throws {
@@ -22,8 +47,9 @@ struct DefaultLVSEngineTests {
             atomically: true,
             encoding: .utf8
         )
+        let cancellationProbe = CancellationProbe()
         let engine = DefaultLVSEngine(
-            backends: [SlowCancellableLVSBackend()],
+            backends: [SlowCancellableLVSBackend(cancellationProbe: cancellationProbe)],
             layoutNetlistExtractor: nil
         )
 
@@ -36,6 +62,7 @@ struct DefaultLVSEngineTests {
                 options: LVSOptions(timeoutSeconds: 0.01)
             ))
         }
+        #expect(await cancellationProbe.wasCancelled)
     }
 
     @Test func nativeRunPersistsCanonicalCorrespondenceAsManifestArtifact() async throws {
@@ -1245,7 +1272,7 @@ struct DefaultLVSEngineTests {
         try data.write(to: url, options: [.atomic])
     }
 
-    private struct StubLVSBackend: LVSBackend {
+    private struct StubLVSBackend: TestLVSCancellableBackend {
         let backendID = "stub"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1273,7 +1300,7 @@ struct DefaultLVSEngineTests {
         }
     }
 
-    private struct CleanStubLVSBackend: LVSBackend {
+    private struct CleanStubLVSBackend: TestLVSCancellableBackend {
         let backendID = "clean-stub"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1291,7 +1318,7 @@ struct DefaultLVSEngineTests {
         }
     }
 
-    private struct WarningStubLVSBackend: LVSBackend {
+    private struct WarningStubLVSBackend: TestLVSCancellableBackend {
         let backendID = "warning-stub"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1318,7 +1345,7 @@ struct DefaultLVSEngineTests {
         }
     }
 
-    private struct ViolationStubLVSBackend: LVSBackend {
+    private struct ViolationStubLVSBackend: TestLVSCancellableBackend {
         let backendID = "violation-stub"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1350,7 +1377,7 @@ struct DefaultLVSEngineTests {
         }
     }
 
-    private struct StubNativeGDSLVSBackend: LVSBackend {
+    private struct StubNativeGDSLVSBackend: TestLVSCancellableBackend {
         let backendID = "native-gds"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1384,7 +1411,7 @@ struct DefaultLVSEngineTests {
         }
     }
 
-    private struct WaiverStubLVSBackend: LVSBackend {
+    private struct WaiverStubLVSBackend: TestLVSCancellableBackend {
         let backendID = "waiver-stub"
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
@@ -1419,6 +1446,7 @@ struct DefaultLVSEngineTests {
 
     private struct SlowCancellableLVSBackend: LVSCancellableBackend {
         let backendID = "slow-cancellable"
+        let cancellationProbe: CancellationProbe
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
             try await run(request, cancellationCheck: nil)
@@ -1428,7 +1456,12 @@ struct DefaultLVSEngineTests {
             _ request: LVSRequest,
             cancellationCheck: LVSExecutionCancellationCheck?
         ) async throws -> LVSExecutionResult {
-            try await Task.sleep(for: .seconds(1))
+            do {
+                try await Task.sleep(for: .seconds(1))
+            } catch is CancellationError {
+                await cancellationProbe.recordCancellation()
+                throw LVSError.cancelled("Slow backend cancellation requested.")
+            }
             if try await cancellationCheck?() == true {
                 throw LVSError.cancelled("Slow backend cancellation requested.")
             }
