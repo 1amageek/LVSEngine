@@ -1,4 +1,7 @@
 import CircuiteFoundation
+import CircuiteFoundationCrypto
+import CircuiteFoundationFileSystem
+import CircuiteFoundationFoundation
 import Foundation
 import LVSCore
 import LVSGraph
@@ -62,7 +65,8 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> LVSExecutionResult {
         let startedAt = Date()
-        let inputArtifacts = try LVSExecutionProvenance.captureInputArtifacts(for: request)
+        let inputBindings = try LVSExecutionProvenance.captureInputBindings(for: request)
+        let inputArtifacts = inputBindings.map(\.reference)
         try await checkCancellation(cancellationCheck)
         guard let layoutGDSURL = request.layoutGDSURL else {
             throw LVSError.invalidInput("The GDS backend needs layoutGDSURL.")
@@ -155,6 +159,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                 extractionReportURL: extractionArtifacts.reportURL,
                 transformLedgerURL: extractionArtifacts.transformLedgerURL,
                 extractionDiagnostics: diagnostics,
+                inputBindings: inputBindings,
                 inputArtifacts: inputArtifacts,
                 cancellationCheck: cancellationCheck
             )
@@ -345,6 +350,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         extractionReportURL: URL?,
         transformLedgerURL: URL?,
         extractionDiagnostics: [LVSDiagnostic],
+        inputBindings: [LVSArtifactBinding],
         inputArtifacts: [ArtifactReference],
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> LVSExecutionResult {
@@ -380,7 +386,19 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             workingDirectory: request.workingDirectory,
             backendSelection: LVSBackendSelection(backendID: "native"),
             options: request.options,
-            executionInputArtifacts: request.executionInputArtifacts
+            executionInputBindings: inputBindings + [try LVSArtifactBinding.local(
+                logicalID: "layout-netlist",
+                reference: LocalArtifactReferencer().reference(
+                    ArtifactLocator(
+                        location: try ArtifactLocation(fileURL: extractedNetlistURL),
+                        role: .input,
+                        kind: .netlist,
+                        format: .spice
+                    ),
+                    relativeTo: nil
+                ),
+                fileURL: extractedNetlistURL
+            )]
         )
         let comparison = try await NativeLVSBackend().run(
             comparisonRequest,
@@ -421,16 +439,22 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             invocation: ExecutionInvocation.inProcess(
                 entryPoint: "LayoutGDSLVSBackend.runPolicyAwareComparison"
             ),
-            startedAt: comparison.provenance.startedAt,
+            startedAt: comparison.provenance.startedAt.foundationDate,
             completedAt: Date()
         )
         let extractedNetlist = try LocalArtifactReferencer().reference(
             ArtifactLocator(
-                location: ArtifactLocation(fileURL: extractedNetlistURL),
+                location: try ArtifactLocation(fileURL: extractedNetlistURL),
                 role: .output,
                 kind: .netlist,
                 format: .spice
             ),
+            relativeTo: nil
+        )
+        let extractedNetlistBinding = try LVSArtifactBinding.local(
+            logicalID: "layout-netlist",
+            reference: extractedNetlist,
+            fileURL: extractedNetlistURL,
             producer: provenance.producer
         )
         return LVSExecutionResult(
@@ -452,8 +476,8 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                     ? []
                     : ["extraction_semantics_incomplete"]
             ),
-            layoutNetlistExtraction: LVSLayoutNetlistExtractionResult(
-                netlist: extractedNetlist,
+            layoutNetlistExtraction: try LVSLayoutNetlistExtractionResult(
+                netlist: extractedNetlistBinding,
                 provenance: provenance
             ),
             provenance: provenance

@@ -43,7 +43,10 @@ struct MagicLayoutNetlistExtractorTests {
         #expect(secondURL.lastPathComponent.hasPrefix("inv-lvs-"))
         #expect(FileManager.default.fileExists(atPath: firstURL.path(percentEncoded: false)))
         #expect(FileManager.default.fileExists(atPath: secondURL.path(percentEncoded: false)))
+        #expect(first.netlist.reference.descriptor.role == .output)
+        #expect(first.netlist.reference.descriptor.kind == .netlist)
         #expect(first.netlist.producer == first.provenance.producer)
+        #expect(first.provenance.producer.identifier == "magic-layout-extractor")
     }
 
     @Test func extractionOutputFileNameDoesNotUseTopCellPathSegments() async throws {

@@ -1,4 +1,6 @@
 import CircuiteFoundation
+import CircuiteFoundationFileSystem
+import CircuiteFoundationFoundation
 import Foundation
 import LVSCore
 import LVSNative
@@ -222,14 +224,14 @@ public struct DefaultLVSEngine: LVSExecuting {
             return directResult
         }
 
-        let executionInputArtifacts = try LVSExecutionProvenance.captureInputArtifacts(for: request)
+        let executionInputBindings = try LVSExecutionProvenance.captureInputBindings(for: request)
         let (layoutNetlistURL, layoutNetlistExtraction) = try await resolveLayoutNetlist(
             request: request,
             artifactDirectory: artifactDirectory,
-            sourceInputArtifacts: executionInputArtifacts,
+            sourceInputBindings: executionInputBindings,
             cancellationCheck: cancellationCheck
         )
-        let comparisonInputArtifacts = executionInputArtifacts
+        let comparisonInputBindings = executionInputBindings
             + [layoutNetlistExtraction?.netlist].compactMap { $0 }
         let comparisonRequest = LVSRequest(
             layoutNetlistURL: layoutNetlistURL,
@@ -248,7 +250,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             workingDirectory: request.workingDirectory,
             backendSelection: request.backendSelection,
             options: request.options,
-            executionInputArtifacts: comparisonInputArtifacts
+            executionInputBindings: comparisonInputBindings
         )
         var result = try await runBackend(
             backend,
@@ -256,8 +258,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             cancellationCheck: cancellationCheck
         )
         result = try applyWaivers(to: result)
-        if request.executionInputArtifacts.isEmpty,
-           !comparisonInputArtifacts.allSatisfy({ LocalArtifactVerifier().verify($0).isVerified }) {
+        if !LVSExecutionProvenance.verifyInputBindings(executionInputBindings, for: request) {
             throw LVSError.backendFailed(
                 "An LVS input artifact changed during layout extraction or comparison."
             )
@@ -303,7 +304,7 @@ public struct DefaultLVSEngine: LVSExecuting {
     }
 
     private func requestWithBoundInputArtifacts(_ request: LVSRequest) throws -> LVSRequest {
-        guard request.executionInputArtifacts.isEmpty else {
+        guard request.executionInputBindings.isEmpty else {
             return request
         }
         return LVSRequest(
@@ -323,7 +324,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             workingDirectory: request.workingDirectory,
             backendSelection: request.backendSelection,
             options: request.options,
-            executionInputArtifacts: try LVSExecutionProvenance.captureInputArtifacts(for: request)
+            executionInputBindings: try LVSExecutionProvenance.captureInputBindings(for: request)
         )
     }
 
@@ -391,7 +392,7 @@ public struct DefaultLVSEngine: LVSExecuting {
     private func resolveLayoutNetlist(
         request: LVSRequest,
         artifactDirectory: URL,
-        sourceInputArtifacts: [ArtifactReference],
+        sourceInputBindings: [LVSArtifactBinding],
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> (
         layoutNetlistURL: URL,
@@ -413,7 +414,8 @@ public struct DefaultLVSEngine: LVSExecuting {
             )
             try validateLayoutNetlistExtraction(
                 extraction,
-                sourceInputArtifacts: sourceInputArtifacts
+                sourceInputBindings: sourceInputBindings,
+                request: request
             )
             return (try extraction.netlistFileURL(), extraction)
         }
@@ -422,24 +424,24 @@ public struct DefaultLVSEngine: LVSExecuting {
 
     private func validateLayoutNetlistExtraction(
         _ extraction: LVSLayoutNetlistExtractionResult,
-        sourceInputArtifacts: [ArtifactReference]
+        sourceInputBindings: [LVSArtifactBinding],
+        request: LVSRequest
     ) throws {
         let producer = extraction.provenance.producer
-        guard extraction.netlist.locator.role == .output,
-              extraction.netlist.kind == .netlist,
-              extraction.netlist.format == .spice,
+        let sourceInputArtifacts = sourceInputBindings.map(\.reference)
+        guard extraction.netlist.reference.descriptor.role == .output,
+              extraction.netlist.reference.kind == .netlist,
+              extraction.netlist.reference.format == .spice,
               extraction.netlist.producer == producer,
               producer.kind == .tool,
               producer.build?.count == 64,
               extraction.provenance.invocation != nil,
               extraction.provenance.environment != nil,
+              LVSExecutionProvenance.verifyInputBindings(sourceInputBindings, for: request),
               extraction.provenance.inputs.contains(where: {
                   sourceInputArtifacts.contains($0) && $0.kind == .layout
               }),
-              extraction.provenance.inputs.allSatisfy({
-                  LocalArtifactVerifier().verify($0).isVerified
-              }),
-              LocalArtifactVerifier().verify(extraction.netlist).isVerified else {
+              extraction.netlist.verifyLocalContent() else {
             throw LVSError.backendFailed(
                 "Layout netlist extraction returned incomplete or unverifiable producer lineage."
             )

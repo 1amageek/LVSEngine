@@ -72,6 +72,9 @@ let package = Package(
             dependencies: [
                 "LVSGraph",
                 .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
             ]
         ),
         .target(name: "LVSNetlistParsing", dependencies: ["LVSCore"]),
@@ -83,6 +86,9 @@ let package = Package(
                 "LVSGraph",
                 "LVSMatching",
                 .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
                 .product(name: "LayoutCore", package: "semiconductor-layout"),
                 .product(name: "LayoutLVSExtraction", package: "semiconductor-layout"),
                 .product(name: "LayoutTech", package: "semiconductor-layout"),
@@ -96,6 +102,8 @@ let package = Package(
                 "LVSCore",
                 "LVSParsers",
                 .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
                 .product(name: "SignoffToolSupport", package: "SignoffToolSupport"),
             ],
             resources: [.copy("Resources/lvs.tcl")]
@@ -105,6 +113,9 @@ let package = Package(
             dependencies: [
                 "LVSCore",
                 .product(name: "SignoffToolSupport", package: "SignoffToolSupport"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
             ],
             resources: [.copy("Resources/extract_lvs.tcl")]
         ),
@@ -126,12 +137,13 @@ let package = Package(
                 "LVSExtractionAdapters",
                 "LVSPersistence",
                 .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
                 .product(name: "LayoutAutoGen", package: "semiconductor-layout"),
                 .product(name: "LayoutCore", package: "semiconductor-layout"),
                 .product(name: "LayoutLVSExtraction", package: "semiconductor-layout"),
                 .product(name: "LayoutTech", package: "semiconductor-layout"),
                 .product(name: "LayoutIO", package: "semiconductor-layout"),
-                .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
             ]
         ),
         .target(
@@ -169,12 +181,16 @@ let package = Package(
                 "LVSPersistence",
                 "LVSCore",
                 .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
+                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
             ]
         ),
         .testTarget(
             name: "LVSCLICoreTests",
             dependencies: [
                 "LVSCLICore",
+                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
                 .product(name: "LayoutTech", package: "semiconductor-layout"),
             ],
             resources: [.copy("Fixtures")]

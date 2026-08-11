@@ -1,4 +1,7 @@
 import CircuiteFoundation
+import CircuiteFoundationCrypto
+import CircuiteFoundationFileSystem
+import CircuiteFoundationFoundation
 import Foundation
 import CryptoKit
 import Testing
@@ -109,9 +112,13 @@ struct DefaultLVSEngineTests {
         #expect(manifest.verdict == .match)
         #expect(manifest.readiness == .ready)
         #expect(Set(manifest.inputs.compactMap(\.sourceReference)) == Set(execution.provenance.inputs))
+        #expect(manifest.inputs.allSatisfy { $0.sourceAvailability != nil })
         #expect(manifest.inputs.allSatisfy { $0.derivedReference == nil })
         #expect(manifest.outputs.allSatisfy {
-            $0.sourceReference == nil && $0.derivedReference == nil
+            $0.sourceReference == nil
+                && $0.sourceAvailability == nil
+                && $0.derivedReference == nil
+                && $0.derivedAvailability == nil
         })
         #expect(manifest.outputs.contains {
             $0.id == "lvs-correspondence" && $0.kind == .correspondence && $0.sha256 != nil
@@ -138,6 +145,16 @@ struct DefaultLVSEngineTests {
 
         #expect(execution.result.passed)
         #expect(execution.artifactManifestURL != nil)
+        #expect(execution.provenance.inputs.count == 2)
+        #expect(Set(execution.provenance.inputs).count == 1)
+        let manifestURL = try #require(execution.artifactManifestURL)
+        let manifest = try JSONDecoder().decode(
+            LVSArtifactManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
+        let layoutInput = try artifact("input-layout-netlist", in: manifest.inputs)
+        let schematicInput = try artifact("input-schematic-netlist", in: manifest.inputs)
+        #expect(layoutInput.sourceReference == schematicInput.sourceReference)
     }
 
     @Test func injectedExtractorPreparesLayoutNetlistForBackend() async throws {
@@ -168,9 +185,11 @@ struct DefaultLVSEngineTests {
         #expect(result.extractedLayoutNetlistURL?.lastPathComponent.hasPrefix("inv.extracted") == true)
         #expect(result.request == request)
         #expect(result.comparisonRequest.layoutNetlistURL == directory.appending(path: "inv.extracted.spice"))
-        #expect(result.layoutNetlistExtraction?.netlist.producer != nil)
+        #expect(result.layoutNetlistExtraction?.provenance.producer.identifier == "stub-layout-netlist-extractor")
+        let expectedLayoutDigest = try sha256(layoutGDSURL)
         #expect(result.layoutNetlistExtraction?.provenance.inputs.contains(where: {
-            $0.locator.location.value == layoutGDSURL.standardizedFileURL.absoluteString
+            $0.descriptor.kind == .layout
+                && $0.digest.hexadecimalValue == expectedLayoutDigest
         }) == true)
         #expect(result.reportURL?.lastPathComponent.hasPrefix("lvs-report-") == true)
         #expect(result.reportURL?.pathExtension == "json")
@@ -193,10 +212,13 @@ struct DefaultLVSEngineTests {
         #expect(inputLayout.byteCount == 3)
         #expect(inputLayoutNetlist.sha256 == expectedInputLayoutNetlistSHA256)
         #expect(inputLayout.sourceReference != nil)
+        #expect(inputLayout.sourceAvailability != nil)
         #expect(inputLayout.derivedReference == nil)
         #expect(inputLayoutNetlist.sourceReference == nil)
-        #expect(inputLayoutNetlist.derivedReference == result.layoutNetlistExtraction?.netlist)
+        #expect(inputLayoutNetlist.derivedReference == result.layoutNetlistExtraction?.netlist.reference)
+        #expect(inputLayoutNetlist.derivedAvailability == result.layoutNetlistExtraction?.netlist.availability)
         #expect(inputSchematic.sourceReference != nil)
+        #expect(inputSchematic.sourceAvailability != nil)
         #expect(inputSchematic.derivedReference == nil)
         #expect(Set(manifest.inputs.compactMap { $0.sourceReference ?? $0.derivedReference }) == Set(result.provenance.inputs))
         #expect(inputSchematic.sha256 == expectedInputSchematicSHA256)
@@ -1509,12 +1531,9 @@ struct DefaultLVSEngineTests {
                     role: .output,
                     kind: .netlist,
                     format: .spice
-                ),
-                producer: producer
+                )
             )
-            return LVSLayoutNetlistExtractionResult(
-                netlist: output,
-                provenance: try ExecutionProvenance(
+            let provenance = try ExecutionProvenance(
                     producer: producer,
                     inputs: [input],
                     invocation: ExecutionInvocation.inProcess(
@@ -1529,6 +1548,15 @@ struct DefaultLVSEngineTests {
                     startedAt: Date(timeIntervalSince1970: 1),
                     completedAt: Date(timeIntervalSince1970: 2)
                 )
+            let binding = try LVSArtifactBinding.local(
+                logicalID: "layout-netlist",
+                reference: output,
+                fileURL: outputURL,
+                producer: producer
+            )
+            return try LVSLayoutNetlistExtractionResult(
+                netlist: binding,
+                provenance: provenance
             )
         }
     }

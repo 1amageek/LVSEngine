@@ -69,7 +69,14 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
     ) throws -> LVSArtifactManifest {
         let comparisonRequest = executionResult.comparisonRequest
         let provenanceInputs = executionResult.provenance.inputs
-        let derivedNetlist = executionResult.layoutNetlistExtraction?.netlist
+        let sourceBindings = comparisonRequest.executionInputBindings
+        guard sourceBindings.map(\.reference) == provenanceInputs else {
+            throw LVSError.artifactWriteFailed(
+                "LVS manifest input bindings do not exactly match execution provenance inputs."
+            )
+        }
+        let derivedExtraction = executionResult.layoutNetlistExtraction
+        let derivedNetlist = derivedExtraction?.netlist
         var inputs: [LVSArtifactRecord] = []
         if let layoutGDSURL = comparisonRequest.layoutGDSURL {
             inputs.append(try record(
@@ -77,18 +84,19 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .layout,
                 url: layoutGDSURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .layout
             ))
         }
         if let layoutNetlistURL = comparisonRequest.layoutNetlistURL {
-            if let derivedNetlist, sourceLocation(derivedNetlist.locator.location, matches: layoutNetlistURL) {
+            if let derivedExtraction,
+               derivedExtraction.netlist.matchesLocalFileURL(layoutNetlistURL) {
                 inputs.append(try record(
                     id: "input-layout-netlist",
                     kind: .layoutNetlist,
                     url: layoutNetlistURL,
                     baseDirectory: baseDirectory,
-                    derivedReference: derivedNetlist
+                    derivedBinding: derivedExtraction.netlist
                 ))
             } else {
                 inputs.append(try record(
@@ -96,7 +104,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                     kind: .layoutNetlist,
                     url: layoutNetlistURL,
                     baseDirectory: baseDirectory,
-                    sourceReferences: provenanceInputs,
+                    sourceBindings: sourceBindings,
                     expectedArtifactKind: .netlist
                 ))
             }
@@ -113,7 +121,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .layoutNetlist,
                 url: extractedLayoutNetlistURL,
                 baseDirectory: baseDirectory,
-                derivedReference: derivedNetlist
+                derivedBinding: derivedNetlist
             ))
         }
         inputs.append(try record(
@@ -121,7 +129,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
             kind: .schematicNetlist,
             url: comparisonRequest.schematicNetlistURL,
             baseDirectory: baseDirectory,
-            sourceReferences: provenanceInputs,
+            sourceBindings: sourceBindings,
             expectedArtifactKind: .netlist
         ))
         if let technologyURL = comparisonRequest.technologyURL {
@@ -130,7 +138,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .technology,
                 url: technologyURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .technology
             ))
         }
@@ -140,7 +148,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .extractionProfile,
                 url: extractionProfileURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .technology
             ))
         }
@@ -150,7 +158,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .extractionDeck,
                 url: extractionDeckURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .ruleDeck
             ))
         }
@@ -160,7 +168,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .waiver,
                 url: waiverURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .constraint
             ))
         }
@@ -170,7 +178,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .modelEquivalence,
                 url: modelEquivalenceURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .constraint
             ))
         }
@@ -180,7 +188,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .terminalEquivalence,
                 url: terminalEquivalenceURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .constraint
             ))
         }
@@ -190,7 +198,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 kind: .devicePolicy,
                 url: devicePolicyURL,
                 baseDirectory: baseDirectory,
-                sourceReferences: provenanceInputs,
+                sourceBindings: sourceBindings,
                 expectedArtifactKind: .constraint
             ))
         }
@@ -337,29 +345,35 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
         kind: LVSArtifactRecord.Kind,
         url: URL,
         baseDirectory: URL,
-        sourceReferences: [ArtifactReference] = [],
+        sourceBindings: [LVSArtifactBinding] = [],
         expectedArtifactKind: ArtifactKind? = nil,
-        derivedReference: ArtifactReference? = nil
+        derivedBinding: LVSArtifactBinding? = nil
     ) throws -> LVSArtifactRecord {
         guard url.isFileURL else {
             throw LVSError.artifactWriteFailed("non-file artifact URL is not supported for \(id): \(url.absoluteString)")
         }
         let data = try Data(contentsOf: url)
-        let sourceReference: ArtifactReference?
+        let sourceBinding: LVSArtifactBinding?
         if let expectedArtifactKind {
-            sourceReference = try uniqueSourceReference(
+            sourceBinding = try uniqueSourceBinding(
                 for: url,
                 data: data,
                 expectedKind: expectedArtifactKind,
-                among: sourceReferences,
+                among: sourceBindings,
                 recordID: id
             )
         } else {
-            sourceReference = nil
+            sourceBinding = nil
         }
-        if let derivedReference {
+        if let derivedBinding {
+            guard derivedBinding.matchesLocalFileURL(url) else {
+                throw LVSError.artifactWriteFailed(
+                    "LVS derived input \(id) availability does not match its materialized file."
+                )
+            }
             try validateDerivedReference(
-                derivedReference,
+                derivedBinding.reference,
+                producer: derivedBinding.producer,
                 url: url,
                 data: data,
                 recordID: id
@@ -377,25 +391,30 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
             path: relativePath(for: retainedURL, baseDirectory: baseDirectory),
             byteCount: data.count,
             sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-            sourceReference: sourceReference,
-            derivedReference: derivedReference
+            sourceReference: sourceBinding?.reference,
+            sourceAvailability: sourceBinding?.availability,
+            derivedReference: derivedBinding?.reference,
+            derivedAvailability: derivedBinding?.availability,
+            derivedProducer: derivedBinding?.producer
         )
     }
 
-    private func uniqueSourceReference(
+    private func uniqueSourceBinding(
         for url: URL,
         data: Data,
         expectedKind: ArtifactKind,
-        among references: [ArtifactReference],
+        among bindings: [LVSArtifactBinding],
         recordID: String
-    ) throws -> ArtifactReference {
+    ) throws -> LVSArtifactBinding {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let matches = references.filter { reference in
-            reference.locator.kind == expectedKind
-                && reference.digest.algorithm == .sha256
-                && reference.digest.hexadecimalValue == digest
-                && reference.byteCount == UInt64(data.count)
-                && sourceLocation(reference.locator.location, matches: url)
+        let expectedLogicalID = try sourceLogicalID(for: recordID)
+        let matches = bindings.filter { binding in
+            binding.logicalID == expectedLogicalID
+                && binding.reference.descriptor.kind == expectedKind
+                && binding.reference.digest.algorithm == .sha256
+                && binding.reference.digest.hexadecimalValue == digest
+                && binding.reference.byteCount == UInt64(data.count)
+                && binding.matchesLocalFileURL(url)
         }
         guard matches.count == 1, let match = matches.first else {
             throw LVSError.artifactWriteFailed(
@@ -405,39 +424,42 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
         return match
     }
 
+    private func sourceLogicalID(for recordID: String) throws -> String {
+        switch recordID {
+        case "input-layout": "layout"
+        case "input-layout-netlist": "layout-netlist"
+        case "input-schematic-netlist": "schematic-netlist"
+        case "input-technology": "technology"
+        case "input-extraction-profile": "extraction-profile"
+        case "input-extraction-deck": "extraction-deck"
+        case "input-waivers": "waiver"
+        case "input-model-equivalence": "model-equivalence"
+        case "input-terminal-equivalence": "terminal-equivalence"
+        case "input-device-policy": "device-policy"
+        default:
+            throw LVSError.artifactWriteFailed(
+                "LVS manifest input \(recordID) has no canonical logical binding ID."
+            )
+        }
+    }
+
     private func validateDerivedReference(
         _ reference: ArtifactReference,
+        producer: ProducerIdentity?,
         url: URL,
         data: Data,
         recordID: String
     ) throws {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        guard reference.locator.role == .output,
-              reference.locator.kind == .netlist,
+        guard reference.descriptor.role == .output,
+              reference.descriptor.kind == .netlist,
               reference.digest.algorithm == .sha256,
               reference.digest.hexadecimalValue == digest,
               reference.byteCount == UInt64(data.count),
-              reference.producer != nil,
-              sourceLocation(reference.locator.location, matches: url) else {
+              producer != nil else {
             throw LVSError.artifactWriteFailed(
                 "LVS derived input \(recordID) does not match its producer-bound layout-netlist artifact reference."
             )
-        }
-    }
-
-    private func sourceLocation(_ location: ArtifactLocation, matches url: URL) -> Bool {
-        let sourcePath = url.standardizedFileURL.path(percentEncoded: false)
-        switch location.storage {
-        case .absoluteFileURL:
-            guard let referenceURL = URL(string: location.value), referenceURL.isFileURL else {
-                return false
-            }
-            return referenceURL.standardizedFileURL.path(percentEncoded: false) == sourcePath
-        case .workspaceRelative:
-            let relativePath = location.value.split(separator: "/", omittingEmptySubsequences: true)
-                .map(String.init)
-                .joined(separator: "/")
-            return sourcePath == "/" + relativePath || sourcePath.hasSuffix("/" + relativePath)
         }
     }
 

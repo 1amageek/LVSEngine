@@ -89,6 +89,34 @@ struct LVSArtifactContractTests {
         }
     }
 
+    @Test func artifactRecordRejectsIdentityWithoutAvailability() throws {
+        let reference = try ArtifactReference(
+            digest: ContentDigest(
+                algorithm: .sha256,
+                hexadecimalValue: String(repeating: "a", count: 64)
+            ),
+            byteCount: 1,
+            descriptor: ArtifactDescriptor(
+                role: .input,
+                kind: .netlist,
+                format: .spice
+            )
+        )
+        let record = LVSArtifactRecord(
+            id: "input-layout-netlist",
+            kind: .layoutNetlist,
+            path: "retained-artifacts/input-layout-netlist.spice",
+            byteCount: 1,
+            sha256: reference.digest.hexadecimalValue,
+            sourceReference: reference
+        )
+        let data = try JSONEncoder().encode(record)
+
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(LVSArtifactRecord.self, from: data)
+        }
+    }
+
     @Test func runSummaryV2OmitsDerivedStatusAliasesAndRejectsV1() throws {
         let report = LVSRunSummaryReport(
             reportURL: nil,

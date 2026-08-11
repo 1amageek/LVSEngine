@@ -101,7 +101,11 @@ public struct LVSRequest: Sendable, Hashable, Codable {
     public let workingDirectory: URL?
     public let backendSelection: LVSBackendSelection
     public let options: LVSOptions
-    public let executionInputArtifacts: [ArtifactReference]
+    public let executionInputBindings: [LVSArtifactBinding]
+
+    public var executionInputArtifacts: [ArtifactReference] {
+        executionInputBindings.map(\.reference)
+    }
 
     public init(
         layoutNetlistURL: URL? = nil,
@@ -120,7 +124,7 @@ public struct LVSRequest: Sendable, Hashable, Codable {
         workingDirectory: URL? = nil,
         backendSelection: LVSBackendSelection = LVSBackendSelection(backendID: "netgen"),
         options: LVSOptions = LVSOptions(),
-        executionInputArtifacts: [ArtifactReference] = []
+        executionInputBindings: [LVSArtifactBinding] = []
     ) {
         self.layoutNetlistURL = layoutNetlistURL
         self.layoutGDSURL = layoutGDSURL
@@ -138,7 +142,7 @@ public struct LVSRequest: Sendable, Hashable, Codable {
         self.workingDirectory = workingDirectory
         self.backendSelection = backendSelection
         self.options = options
-        self.executionInputArtifacts = executionInputArtifacts
+        self.executionInputBindings = executionInputBindings
     }
 }
 
@@ -617,7 +621,10 @@ public struct LVSArtifactRecord: Sendable, Hashable, Codable {
     public let byteCount: Int?
     public let sha256: String?
     public let sourceReference: ArtifactReference?
+    public let sourceAvailability: ArtifactAvailability?
     public let derivedReference: ArtifactReference?
+    public let derivedAvailability: ArtifactAvailability?
+    public let derivedProducer: ProducerIdentity?
 
     public init(
         id: String,
@@ -626,7 +633,10 @@ public struct LVSArtifactRecord: Sendable, Hashable, Codable {
         byteCount: Int?,
         sha256: String?,
         sourceReference: ArtifactReference? = nil,
-        derivedReference: ArtifactReference? = nil
+        sourceAvailability: ArtifactAvailability? = nil,
+        derivedReference: ArtifactReference? = nil,
+        derivedAvailability: ArtifactAvailability? = nil,
+        derivedProducer: ProducerIdentity? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -634,7 +644,91 @@ public struct LVSArtifactRecord: Sendable, Hashable, Codable {
         self.byteCount = byteCount
         self.sha256 = sha256
         self.sourceReference = sourceReference
+        self.sourceAvailability = sourceAvailability
         self.derivedReference = derivedReference
+        self.derivedAvailability = derivedAvailability
+        self.derivedProducer = derivedProducer
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            kind: try container.decode(Kind.self, forKey: .kind),
+            path: try container.decode(String.self, forKey: .path),
+            byteCount: try container.decodeIfPresent(Int.self, forKey: .byteCount),
+            sha256: try container.decodeIfPresent(String.self, forKey: .sha256),
+            sourceReference: try container.decodeIfPresent(
+                ArtifactReference.self,
+                forKey: .sourceReference
+            ),
+            sourceAvailability: try container.decodeIfPresent(
+                ArtifactAvailability.self,
+                forKey: .sourceAvailability
+            ),
+            derivedReference: try container.decodeIfPresent(
+                ArtifactReference.self,
+                forKey: .derivedReference
+            ),
+            derivedAvailability: try container.decodeIfPresent(
+                ArtifactAvailability.self,
+                forKey: .derivedAvailability
+            ),
+            derivedProducer: try container.decodeIfPresent(
+                ProducerIdentity.self,
+                forKey: .derivedProducer
+            )
+        )
+        do {
+            try validateIdentityBindings()
+        } catch {
+            throw DecodingError.dataCorruptedError(
+                forKey: .sourceReference,
+                in: container,
+                debugDescription: error.localizedDescription
+            )
+        }
+    }
+
+    public func validateIdentityBindings() throws {
+        switch (sourceReference, sourceAvailability) {
+        case let (.some(reference), .some(availability)):
+            guard reference.id == availability.artifactID,
+                  reference.descriptor.role == .input else {
+                throw LVSError.invalidInput(
+                    "LVS artifact record \(id) source identity and availability differ."
+                )
+            }
+        case (.none, .none):
+            break
+        case (.some(_), .none), (.none, .some(_)):
+            throw LVSError.invalidInput(
+                "LVS artifact record \(id) requires source identity and availability together."
+            )
+        }
+
+        switch (derivedReference, derivedAvailability, derivedProducer) {
+        case let (.some(reference), .some(availability), .some(producer)):
+            guard reference.id == availability.artifactID,
+                  reference.descriptor.role == .output,
+                  producer.build?.count == 64 else {
+                throw LVSError.invalidInput(
+                    "LVS artifact record \(id) has an invalid derived evidence binding."
+                )
+            }
+        case (.none, .none, .none):
+            break
+        default:
+            throw LVSError.invalidInput(
+                "LVS artifact record \(id) requires derived identity, availability, and producer together."
+            )
+        }
+
+        guard sourceReference == nil || derivedReference == nil else {
+            throw LVSError.invalidInput(
+                "LVS artifact record \(id) cannot be both source and derived evidence."
+            )
+        }
     }
 }
 

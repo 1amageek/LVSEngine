@@ -1,4 +1,7 @@
 import CircuiteFoundation
+import CircuiteFoundationCrypto
+import CircuiteFoundationFileSystem
+import CircuiteFoundationFoundation
 import Foundation
 import LVSCore
 import SignoffToolSupport
@@ -117,22 +120,19 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
                 at: gds,
                 role: .input,
                 kind: .layout,
-                format: .gdsii,
-                producer: nil
+                format: .gdsii
             ),
             artifactReference(
                 at: toolchain.rcFileURL,
                 role: .input,
                 kind: .technology,
-                format: .unknown,
-                producer: nil
+                format: .unknown
             ),
             artifactReference(
                 at: toolchain.driverScriptURL,
                 role: .input,
                 kind: .ruleDeck,
-                format: .unknown,
-                producer: nil
+                format: .unknown
             ),
         ]
         let outputStem = try Self.outputFileStem(for: topCell)
@@ -207,8 +207,7 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
             at: outputURL,
             role: .output,
             kind: .netlist,
-            format: .spice,
-            producer: producer
+            format: .spice
         )
         let provenance = try ExecutionProvenance(
             producer: producer,
@@ -222,8 +221,14 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
             startedAt: startedAt,
             completedAt: Date()
         )
-        return LVSLayoutNetlistExtractionResult(
-            netlist: netlist,
+        let netlistBinding = try LVSArtifactBinding.local(
+            logicalID: "layout-netlist",
+            reference: netlist,
+            fileURL: outputURL,
+            producer: producer
+        )
+        return try LVSLayoutNetlistExtractionResult(
+            netlist: netlistBinding,
             provenance: provenance
         )
     }
@@ -232,8 +237,7 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
         at url: URL,
         role: ArtifactRole,
         kind: ArtifactKind,
-        format: ArtifactFormat,
-        producer: ProducerIdentity?
+        format: ArtifactFormat
     ) throws -> ArtifactReference {
         try LocalArtifactReferencer().reference(
             ArtifactLocator(
@@ -242,7 +246,7 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
                 kind: kind,
                 format: format
             ),
-            producer: producer
+            relativeTo: nil
         )
     }
 

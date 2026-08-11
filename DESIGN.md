@@ -35,6 +35,12 @@ The domain result retains its fail-closed verdict, diagnostics, correspondence,
 and artifact manifest directly. No projection silently hashes or blesses an
 unverified report URL.
 
+`ArtifactReference` is location-independent. `LVSArtifactBinding` owns the
+execution-scoped connection to `ArtifactAvailability`; extraction output
+bindings also retain the producing tool identity. Request-bound identities are
+never accepted as proof by themselves: the runtime verifies the bound local
+materialization before execution and before publishing retained evidence.
+
 `LVSRequest.designObjectReference()` gives the requested top cell a stable
 Foundation identity. Hierarchical correspondence remains an LVS concern.
 

@@ -25,10 +25,14 @@ external process invocation, a sanitized environment fingerprint, and the
 implementation producer. `ProducerIdentity.build` is the measured SHA-256 of
 the executable carrying that implementation. Netgen additionally requires an
 explicit tool version (`NetgenLVSToolchain.toolVersion`, or `NETGEN_VERSION`
-for automatic discovery). Artifact manifest schema 4 repeats the same producer
-identity. A thrown backend failure is not converted into fabricated successful
-evidence; returned mismatch or blocked results remain persistable because they
-already contain backend-authored provenance.
+for automatic discovery). Artifact manifest schema 5 repeats the same producer
+identity. `LVSArtifactBinding` keeps that location-independent reference
+separate from its execution-scoped `ArtifactAvailability` and optional producer.
+Caller-supplied bindings are verified against the exact request materialization
+before backend execution and again before publication. A thrown backend failure
+is not converted into fabricated successful evidence; returned mismatch or
+blocked results remain persistable because they already contain backend-authored
+provenance.
 
 LVSEngine is a Swift layout-versus-schematic verification library and command-line tool.
 It compares circuit connectivity from SPICE netlists or standard mask data, produces

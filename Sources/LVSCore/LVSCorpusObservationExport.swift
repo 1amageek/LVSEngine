@@ -2,7 +2,7 @@ import Foundation
 import CircuiteFoundation
 
 public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 5
 
     public struct ObservationSet: Sendable, Hashable, Codable {
         public let acceptanceCriteriaID: String?
@@ -62,6 +62,7 @@ public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
     }
 
     public let schemaVersion: Int
+    public let reportPath: String
     public let reportArtifact: ArtifactReference
     public let summary: LVSCorpusSummary
     public let observationRecord: ObservationRecord
@@ -80,19 +81,18 @@ public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
         var failureCodes = report.assessment.findings.map(\.code) + assessment.failureCodes
         failureCodes = Array(Set(failureCodes)).sorted()
         self.schemaVersion = schemaVersion
-        self.reportArtifact = ArtifactReference(
-            id: try ArtifactID(rawValue: "lvs-corpus-report"),
-            locator: ArtifactLocator(
-                location: try ArtifactLocation(workspaceRelativePath: reportPath),
-                role: .input,
-                kind: .report,
-                format: .json
-            ),
+        self.reportPath = reportPath
+        self.reportArtifact = try ArtifactReference(
             digest: try ContentDigest(
                 algorithm: .sha256,
                 hexadecimalValue: reportSHA256
             ),
-            byteCount: reportByteCount
+            byteCount: reportByteCount,
+            descriptor: ArtifactDescriptor(
+                role: .input,
+                kind: .report,
+                format: .json
+            )
         )
         self.summary = report.summary
         self.oracleScopes = assessment.oracleIdentities.map(ImplementationScope.init(identity:))
@@ -110,7 +110,6 @@ public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
         )
     }
 
-    public var reportPath: String { reportArtifact.path }
     public var reportSHA256: String { reportArtifact.digest.hexadecimalValue }
 
     private static func defaultRecordID(reportPath: String) -> String {
