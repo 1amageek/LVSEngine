@@ -1,40 +1,20 @@
 // swift-tools-version: 6.3
 import PackageDescription
-import Foundation
 
-let workspaceRoot = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-let isLSIWorkspace = FileManager.default.fileExists(
-    atPath: workspaceRoot.appendingPathComponent("docs/workspace-packages.json").path
+let circuiteFoundationDependency: Package.Dependency = .package(
+    url: "https://github.com/1amageek/CircuiteFoundation.git",
+    exact: "26.812.0"
 )
 
-let circuiteFoundationDependency: Package.Dependency = isLSIWorkspace && FileManager.default.fileExists(
-    atPath: workspaceRoot.appendingPathComponent("CircuiteFoundation/Package.swift").path
+let signoffToolSupportDependency: Package.Dependency = .package(
+    url: "https://github.com/1amageek/SignoffToolSupport.git",
+    exact: "26.812.0"
 )
-    ? .package(path: "../CircuiteFoundation")
-    : .package(
-        url: "https://github.com/1amageek/CircuiteFoundation.git",
-        revision: "1dd75ecf2b8758c54c4e008ff5fd59e263cce0e6"
-    )
 
-let signoffToolSupportDependency: Package.Dependency = isLSIWorkspace && FileManager.default.fileExists(
-    atPath: workspaceRoot.appendingPathComponent("SignoffToolSupport/Package.swift").path
+let semiconductorLayoutDependency: Package.Dependency = .package(
+    url: "https://github.com/1amageek/semiconductor-layout.git",
+    exact: "26.812.0"
 )
-    ? .package(path: "../SignoffToolSupport")
-    : .package(
-        url: "https://github.com/1amageek/SignoffToolSupport.git",
-        revision: "2c36104106bdfc8c279629c162c3ced9d7401328"
-    )
-
-let semiconductorLayoutDependency: Package.Dependency = isLSIWorkspace && FileManager.default.fileExists(
-    atPath: workspaceRoot.appendingPathComponent("semiconductor-layout/Package.swift").path
-)
-    ? .package(path: "../semiconductor-layout")
-    : .package(
-        url: "https://github.com/1amageek/semiconductor-layout.git",
-        revision: "d4dda0ce9dd60e5f5aeaf171c2e563bf0685ceb9"
-    )
 
 let package = Package(
     name: "LVSEngine",
