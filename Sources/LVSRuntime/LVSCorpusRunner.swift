@@ -1660,13 +1660,52 @@ public struct LVSCorpusRunner: Sendable {
             viaX: leftRouteX - 1.0
         )
 
-        let top = LayoutCell(
+        var top = LayoutCell(
             name: "TOP",
             shapes: firstPlaced.shapes + secondPlaced.shapes + metal2Routes.flatMap(\.shapes) + gateRoutes + bulkRoutes,
             vias: firstPlaced.vias + secondPlaced.vias + metal2Routes.flatMap(\.vias),
             labels: firstPlaced.labels + secondPlaced.labels
         )
-        return LayoutDocument(name: "TOP", cells: [top], topCellID: top.id)
+        let units = try declareSeriesSourcePorts(in: &top, technology: technology)
+        return LayoutDocument(name: "TOP", units: units, cells: [top], topCellID: top.id)
+    }
+
+    private func declareSeriesSourcePorts(in cell: inout LayoutCell, technology: LayoutTechDatabase) throws -> LayoutUnits {
+        let names = ["d", "g", "s", "b"]
+        var sourceShapes: [String: Int] = [:]
+        var declarations: [String] = []
+        for name in names {
+            guard let label = cell.labels.first(where: { $0.text == name }),
+                  let index = cell.shapes.firstIndex(where: {
+                      $0.layer == label.layer && LayoutGeometryAnalysis.boundingBox(for: $0.geometry).contains(label.position)
+                  }) else { throw LVSError.invalidInput("Generated series source terminal '\(name)' lacks source metal.") }
+            let rect = LayoutGeometryAnalysis.boundingBox(for: cell.shapes[index].geometry)
+            func dbu(_ value: Double) throws -> Int {
+                let scaled = value * 2000
+                guard scaled.isFinite, abs(scaled - scaled.rounded()) <= scaled.ulp * 4,
+                      let coordinate = Int(exactly: scaled.rounded()) else {
+                    throw LVSError.invalidInput("Generated series source metal is off its declared grid.")
+                }
+                return coordinate
+            }
+            declarations.append(" - \(name) + NET \(name) + DIRECTION INOUT + LAYER \(label.layer.name) ( 0 0 ) ( \(try dbu(rect.size.width)) \(try dbu(rect.size.height)) ) + FIXED ( \(try dbu(rect.minX)) \(try dbu(rect.minY)) ) N ;")
+            sourceShapes[name] = index
+        }
+        let source = "VERSION 5.8 ; DESIGN TOP ; UNITS DISTANCE MICRONS 2000 ; PINS 4 ;\n"
+            + declarations.joined(separator: "\n") + "\nEND PINS NETS 4 ;\n"
+            + names.map { " - \($0) ( PIN \($0) ) ;" }.joined(separator: "\n") + "\nEND NETS END DESIGN"
+        let document = try MaskDataFormatConverter(tech: technology).importFromData(Data(source.utf8), format: .def)
+        guard let declared = document.cells.first else { throw LVSError.invalidInput("Generated series source declarations are missing.") }
+        for shape in declared.shapes {
+            guard let name = shape.properties["def.pin.name"], let index = sourceShapes[name] else {
+                throw LVSError.invalidInput("Generated series source terminal has an unexpected binding.")
+            }
+            cell.shapes[index] = shape
+        }
+        cell.pins = declared.pins
+        cell.nets = declared.nets
+        cell.labels.removeAll { names.contains($0.text) }
+        return document.units
     }
 
     private func generatedDeviceCell(

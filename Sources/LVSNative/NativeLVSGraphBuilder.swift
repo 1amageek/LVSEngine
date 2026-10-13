@@ -12,12 +12,32 @@ struct NativeLVSGraphBuilder: Sendable {
         maximumObjectCount: Int,
         sharedGlobalNetNames: Set<String>
     ) throws -> LVSGraph {
+        var declaredPorts: Set<String> = []
+        func validateName(_ name: String) throws -> String {
+            guard !name.isEmpty, !name.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7f }) else {
+                throw LVSError.invalidInput("Port binding contains an invalid name or net target.")
+            }
+            return normalizedNetName(name)
+        }
+        for port in netlist.ports {
+            guard declaredPorts.insert(try validateName(port)).inserted else {
+                throw LVSError.invalidInput("Port interface contains normalized duplicate names.")
+            }
+        }
+        var portBindings: [String: String] = [:]
+        for (port, target) in netlist.portNetBindings {
+            let name = try validateName(port)
+            guard declaredPorts.contains(name), portBindings[name] == nil else {
+                throw LVSError.invalidInput("Port binding references an unknown or duplicate interface name.")
+            }
+            portBindings[name] = try validateName(target)
+        }
         let globalNets = Set(netlist.globalNets.map(normalizedNetName)).union(
             sharedGlobalNetNames.map(normalizedNetName)
         )
         let netNames = Set(
             netlist.components.flatMap(\.pins).map(normalizedNetName)
-                + netlist.ports.map(normalizedNetName)
+                + netlist.ports.map { portBindings[normalizedNetName($0)] ?? normalizedNetName($0) }
                 + netlist.globalNets.map(normalizedNetName)
         )
         var netIDs: [String: LVSObjectID] = [:]
@@ -104,7 +124,7 @@ struct NativeLVSGraphBuilder: Sendable {
         }
         let ports = netlist.ports.enumerated().compactMap { position, portName -> LVSGraphPort? in
             let normalized = normalizedNetName(portName)
-            guard !globalNets.contains(normalized), let netID = netIDs[normalized] else { return nil }
+            guard !globalNets.contains(normalized), let netID = netIDs[portBindings[normalized] ?? normalized] else { return nil }
             return LVSGraphPort(name: normalized, netID: netID, position: position)
         }
         return LVSGraph(

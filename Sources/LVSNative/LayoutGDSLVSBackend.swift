@@ -110,7 +110,10 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
 
         let schematicText: String
         do {
-            schematicText = try String(contentsOf: request.schematicNetlistURL, encoding: .utf8)
+            schematicText = try LVSSPICEDocumentLoader(
+                maximumByteCount: request.options.effectiveMaximumWorkingSetBytes,
+                maximumDepth: request.options.effectiveMaximumSearchDepth
+            ).load(url: request.schematicNetlistURL).text
         } catch {
             throw LVSError.invalidInput(
                 "Could not read schematic reference '\(request.schematicNetlistURL.lastPathComponent)': \(error.localizedDescription)"
@@ -120,13 +123,14 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         let extractionProfile = try Self.extractionProfile(for: request)
         let extractionIR: LayoutExtractionIR
         do {
-            extractionIR = try LayoutGeometryExtractor().extract(
-                document: document,
+            let rawExtraction = try LayoutGeometryExtractor().extract(
+                document: try Self.extractionDocument(document, topCell: topCell),
                 technology: tech,
                 topCellID: topCell.id,
                 profile: extractionProfile,
                 maximumObjectCount: request.options.effectiveMaximumGraphObjectCount
             )
+            extractionIR = try Self.declaredPortProjection(rawExtraction, topCell: topCell)
         } catch {
             throw LVSError.backendFailed(
                 "Device extraction failed: \(error.localizedDescription)"
@@ -148,7 +152,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             )
         }
 
-        if request.devicePolicyURL != nil {
+        if request.devicePolicyURL != nil || request.modelEquivalenceURL != nil || request.terminalEquivalenceURL != nil {
             return try await runPolicyAwareComparison(
                 request: request,
                 technologyURL: technologyURL,
@@ -195,7 +199,9 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                 schematic: schematicGraph,
                 budget: LVSMatchBudget(
                     maximumSearchStates: request.options.effectiveMaximumSearchStates,
-                    maximumDurationSeconds: request.options.timeoutSeconds
+                    maximumDurationSeconds: request.options.timeoutSeconds,
+                    maximumSearchDepth: request.options.effectiveMaximumSearchDepth,
+                    maximumWorkingSetBytes: request.options.effectiveMaximumWorkingSetBytes
                 )
             )
         } else {
@@ -340,6 +346,42 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         )
     }
 
+    private static func extractionDocument(_ document: LayoutDocument, topCell: LayoutCell) throws -> LayoutDocument {
+        guard !topCell.pins.isEmpty else { return document }
+        var result = document
+        guard let index = result.cells.firstIndex(where: { $0.id == topCell.id }) else {
+            throw LVSError.invalidInput("Declared source port cell is missing.")
+        }
+        // Source pin aliases are interface names, while their declared net names
+        // drive extraction naming. Geometry and ordinary labels are unchanged.
+        for pinIndex in result.cells[index].pins.indices {
+            let pin = result.cells[index].pins[pinIndex]
+            guard let net = topCell.nets.first(where: { $0.id == pin.netID }) else {
+                throw LVSError.invalidInput("Declared source port '\(pin.name)' has no source net.")
+            }
+            result.cells[index].pins[pinIndex].name = net.name
+        }
+        return result
+    }
+
+    private static func declaredPortProjection(_ extraction: LayoutExtractionIR, topCell: LayoutCell) throws -> LayoutExtractionIR {
+        guard !topCell.pins.isEmpty else { return extraction }
+        let ports = try topCell.pins.enumerated().map { position, pin in
+            guard let sourceNet = topCell.nets.first(where: { $0.id == pin.netID }),
+                  let extracted = extraction.ports.first(where: { canonicalPortName($0.name) == canonicalPortName(sourceNet.name) }) else {
+                throw LVSError.invalidInput("Declared source port '\(pin.name)' has no extracted net.")
+            }
+            return LayoutExtractionPort(name: pin.name, position: position, netID: extracted.netID,
+                occurrenceIDs: extracted.occurrenceIDs)
+        }
+        return LayoutExtractionIR(schemaVersion: extraction.schemaVersion, processID: extraction.processID,
+            processProfileID: extraction.processProfileID, extractionDeckDigest: extraction.extractionDeckDigest,
+            deckUseScope: extraction.deckUseScope, parameterValueConvention: extraction.parameterValueConvention,
+            topCell: extraction.topCell, devices: extraction.devices, nets: extraction.nets, ports: ports,
+            occurrences: extraction.occurrences, blackboxes: extraction.blackboxes,
+            transformLedger: extraction.transformLedger, issues: extraction.issues)
+    }
+
     private func runPolicyAwareComparison(
         request: LVSRequest,
         technologyURL: URL,
@@ -356,54 +398,23 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
     ) async throws -> LVSExecutionResult {
         let schematicTop = try Self.schematicTopCell(in: schematicText, preferredName: request.topCell)
         let devicePolicySeed = try Self.loadDevicePolicySeed(from: request.devicePolicyURL)
-        let extractedNetlistURL = try Self.writeExtractedLayoutNetlist(
-            try Self.comparisonNetlist(
-                from: extractionIR,
-                schematicPorts: schematicTop.ports
-            ),
-            topCell: schematicTop.name,
-            schematicPorts: schematicTop.ports,
-            document: document,
-            layoutTopCell: topCell,
-            schematicText: schematicText,
-            devicePolicySeed: devicePolicySeed,
-            request: request
-        )
-        let comparisonRequest = LVSRequest(
-            layoutNetlistURL: extractedNetlistURL,
-            layoutGDSURL: request.layoutGDSURL,
-            layoutFormat: request.layoutFormat,
-            schematicNetlistURL: request.schematicNetlistURL,
-            topCell: schematicTop.name,
-            technologyURL: request.technologyURL,
-            extractionProfileURL: request.extractionProfileURL,
-            extractionDeckURL: request.extractionDeckURL,
-            processProfileID: request.processProfileID,
-            waiverURL: request.waiverURL,
-            modelEquivalenceURL: request.modelEquivalenceURL,
-            terminalEquivalenceURL: request.terminalEquivalenceURL,
-            devicePolicyURL: request.devicePolicyURL,
-            workingDirectory: request.workingDirectory,
-            backendSelection: LVSBackendSelection(backendID: "native"),
-            options: request.options,
-            executionInputBindings: inputBindings + [try LVSArtifactBinding.local(
-                logicalID: "layout-netlist",
-                reference: LocalArtifactReferencer().reference(
-                    ArtifactLocator(
-                        location: try ArtifactLocation(fileURL: extractedNetlistURL),
-                        role: .input,
-                        kind: .netlist,
-                        format: .spice
-                    ),
-                    relativeTo: nil
-                ),
-                fileURL: extractedNetlistURL
-            )]
-        )
-        let comparison = try await NativeLVSBackend().run(
-            comparisonRequest,
-            cancellationCheck: cancellationCheck
-        )
+        let extractedNames = Set(extractionIR.ports.map { Self.canonicalPortName($0.name) })
+        let referenceNames = Set(schematicTop.ports.map(Self.canonicalPortName))
+        // GDS supplies named membership, not an ordered SPICE signature. Align only
+        // existing common names; missing and extra extracted ports remain observable.
+        let extractedPorts = schematicTop.ports.filter { extractedNames.contains(Self.canonicalPortName($0)) }
+            + extractedNames.subtracting(referenceNames).sorted()
+        let projected = try Self.comparisonNetlist(from: extractionIR, schematicPorts: extractedPorts)
+        let semanticLayout = try Self.semanticLayout(projected, extraction: extractionIR,
+            topCell: schematicTop.name, orderedPorts: extractedPorts, document: document,
+            layoutTopCell: topCell, schematicText: schematicText, devicePolicySeed: devicePolicySeed)
+        let comparison = try await NativeLVSBackend().run(request, layout: semanticLayout,
+            cancellationCheck: cancellationCheck)
+        let isSPICERepresentable = Dictionary(grouping: extractionIR.ports, by: \.netID).values.allSatisfy { $0.count == 1 }
+        let extractedNetlistURL = isSPICERepresentable ? try Self.writeExtractedLayoutNetlist(
+            projected, topCell: schematicTop.name, schematicPorts: extractedPorts,
+            document: document, layoutTopCell: topCell, schematicText: schematicText,
+            devicePolicySeed: devicePolicySeed, request: request) : nil
         let diagnostics = extractionDiagnostics + comparison.result.diagnostics
         let logPath = try Self.writeLog(
             diagnostics: diagnostics,
@@ -428,7 +439,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                 executablePath: "in-process",
                 pdkRoot: technologyURL.path(percentEncoded: false),
                 setupFilePath: "not-applicable",
-                driverScriptPath: "native-gds extracted SPICE -> NativeLVS",
+                driverScriptPath: "native-gds typed facts -> NativeLVS",
                 timeoutSeconds: request.options.timeoutSeconds
             )
         )
@@ -442,21 +453,13 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             startedAt: comparison.provenance.startedAt.foundationDate,
             completedAt: Date()
         )
-        let extractedNetlist = try LocalArtifactReferencer().reference(
-            ArtifactLocator(
-                location: try ArtifactLocation(fileURL: extractedNetlistURL),
-                role: .output,
-                kind: .netlist,
-                format: .spice
-            ),
-            relativeTo: nil
-        )
-        let extractedNetlistBinding = try LVSArtifactBinding.local(
-            logicalID: "layout-netlist",
-            reference: extractedNetlist,
-            fileURL: extractedNetlistURL,
-            producer: provenance.producer
-        )
+        let extractedNetlistBinding = try extractedNetlistURL.map { url in
+            let reference = try LocalArtifactReferencer().reference(ArtifactLocator(
+                location: try ArtifactLocation(fileURL: url), role: .output, kind: .netlist,
+                format: .spice), relativeTo: nil)
+            return try LVSArtifactBinding.local(logicalID: "layout-netlist", reference: reference,
+                fileURL: url, producer: provenance.producer)
+        }
         return LVSExecutionResult(
             request: request,
             result: result,
@@ -476,10 +479,9 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                     ? []
                     : ["extraction_semantics_incomplete"]
             ),
-            layoutNetlistExtraction: try LVSLayoutNetlistExtractionResult(
-                netlist: extractedNetlistBinding,
-                provenance: provenance
-            ),
+            layoutNetlistExtraction: try extractedNetlistBinding.map {
+                try LVSLayoutNetlistExtractionResult(netlist: $0, provenance: provenance)
+            },
             provenance: provenance
         )
     }
@@ -505,7 +507,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             throw LVSError.invalidInput("Layout extraction contains blocking issues.")
         }
         let nets = Dictionary(uniqueKeysWithValues: extraction.nets.map {
-            ($0.id, ExtractedSPICENetID($0.preferredName ?? $0.id.rawValue))
+            ($0.id, ExtractedSPICENetID($0.id.rawValue))
         })
         let devices = try extraction.devices.map { device -> ExtractedSPICEProjection.Device in
             guard device.family.lowercased() == "mosfet" else {
@@ -607,8 +609,8 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             return (nil, nil)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let reportURL = directory.appending(path: "lvs-extraction-report.json")
-        let transformLedgerURL = directory.appending(path: "lvs-transform-ledger.json")
+        let reportURL = directory.appending(path: "lvs-extraction-report-\(UUID().uuidString).json")
+        let transformLedgerURL = directory.appending(path: "lvs-transform-ledger-\(UUID().uuidString).json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(extraction).write(to: reportURL, options: [.atomic])
@@ -807,6 +809,98 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         var region: LayoutRect
     }
 
+    private static func semanticLayout(_ projection: ExtractedSPICEProjection, extraction: LayoutExtractionIR,
+        topCell: String, orderedPorts: [String], document: LayoutDocument, layoutTopCell: LayoutCell,
+        schematicText: String, devicePolicySeed: NetgenLVSDevicePolicySeed?) throws -> NativeLVSNetlist {
+        let encoding = try geometryEncoding(for: projection, schematicText: schematicText, topCell: topCell)
+        let instances = blackboxBoundaryInstances(document: document, topCell: layoutTopCell,
+            schematicText: schematicText, devicePolicySeed: devicePolicySeed)
+        var netNames = Dictionary(uniqueKeysWithValues: extraction.nets.map {
+            (ExtractedSPICENetID($0.id.rawValue), $0.isGlobal ? ($0.preferredName ?? $0.id.rawValue) : $0.id.rawValue)
+        })
+        var namedPortNets: Set<ExtractedSPICENetID> = []
+        for name in orderedPorts {
+            guard let net = projection.ports[name], netNames[net] != nil else {
+                throw LVSError.invalidInput("Declared source port references an unknown extracted net.")
+            }
+            if namedPortNets.insert(net).inserted { netNames[net] = name }
+        }
+        func netName(_ id: ExtractedSPICENetID) throws -> String {
+            guard let value = netNames[id] else {
+                throw LVSError.invalidInput("Extracted device references an unknown net.")
+            }
+            return value
+        }
+        let bindings = try Dictionary(uniqueKeysWithValues: orderedPorts.map { name in
+            guard let id = projection.ports[name] else { throw LVSError.invalidInput("Missing extracted source port.") }
+            return (name, try netName(id))
+        })
+        let regions = instances.map(\.region)
+        let devices = projection.devices.filter { device in
+            !regions.contains { regionContains(device.region, in: $0) }
+        }.sorted { $0.id < $1.id }
+        var components = try devices.enumerated().map { index, device in
+            let pins = try [ExtractedSPICETerminalRole.drain, .gate, .source, .bulk].map { role in
+                guard let id = device.terminals[role] else { throw LVSError.invalidInput("Missing extracted MOS terminal.") }
+                return try netName(id)
+            }
+            return NativeLVSNetlistComponent(name: "M\(index)", kind: "mos", pins: pins, model: device.model,
+                parameters: ["w": "\(formatSPICEValue(device.parameters.width))\(encoding.suffix)",
+                    "l": "\(formatSPICEValue(device.parameters.length))\(encoding.suffix)",
+                    "m": "\(device.parameters.multiplier)"])
+        }
+        for instance in instances {
+            let pins = try instance.pins.map { name in
+                if let bound = bindings[name] { return bound }
+                let candidates = extraction.nets.filter { canonicalPortName($0.preferredName ?? "") == canonicalPortName(name) }
+                guard candidates.count == 1, let net = candidates.first else {
+                    throw LVSError.invalidInput("Blackbox boundary pin '\(name)' has no unique extracted net.")
+                }
+                return try netName(ExtractedSPICENetID(net.id.rawValue))
+            }
+            components.append(NativeLVSNetlistComponent(name: instance.name, kind: "subcircuit",
+                pins: pins, model: instance.model))
+        }
+        return NativeLVSNetlist(topCell: topCell, ports: orderedPorts, portNetBindings: bindings,
+            globalNets: try extraction.nets.filter(\.isGlobal).map { try netName(ExtractedSPICENetID($0.id.rawValue)) },
+            runtimeCellModels: Array(Set(instances.map(\.model))).sorted(), components: components)
+    }
+
+    private static func blackboxBoundaryInstances(document: LayoutDocument, topCell: LayoutCell,
+        schematicText: String, devicePolicySeed: NetgenLVSDevicePolicySeed?) -> [BlackboxBoundaryInstance] {
+        guard let devicePolicySeed else { return [] }
+        let schematicSubcircuits = schematicSubcircuitPorts(in: schematicText)
+        let runtimeCellModels = schematicRuntimeCellModels(
+            in: schematicText,
+            knownSubcircuits: Set(schematicSubcircuits.keys)
+        )
+        let blackboxModels = blackboxModelNames(
+            from: devicePolicySeed,
+            runtimeCellModels: runtimeCellModels
+        )
+        guard !blackboxModels.isEmpty, !topCell.instances.isEmpty else { return [] }
+        var instances: [BlackboxBoundaryInstance] = []
+        for (index, instance) in topCell.instances.enumerated() {
+            guard let child = document.cell(withID: instance.cellID) else { return [] }
+            let normalizedModel = normalizePolicyToken(child.name)
+            guard blackboxModels.contains(normalizedModel) else {
+                continue
+            }
+            guard let modelPorts = schematicSubcircuits[normalizedModel],
+                  let pins = blackboxPins(for: child, modelPorts: modelPorts),
+                  let region = transformedCellBoundingBox(child, transform: instance.transform) else { return [] }
+            let instanceName = sanitizeSPICEToken(instance.name.isEmpty ? "X\(index)" : instance.name)
+            instances.append(BlackboxBoundaryInstance(
+                name: instanceName.uppercased().hasPrefix("X") ? instanceName : "X\(instanceName)",
+                model: child.name,
+                pins: pins,
+                region: region
+            ))
+        }
+
+        return instances
+    }
+
     private static func writeBlackboxBoundarySPICE(
         netlist: ExtractedSPICEProjection,
         document: LayoutDocument,
@@ -817,37 +911,11 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
         devicePolicySeed: NetgenLVSDevicePolicySeed?,
         geometryEncoding: SPICEGeometryEncoding
     ) -> String? {
-        guard let devicePolicySeed else { return nil }
-        let schematicSubcircuits = schematicSubcircuitPorts(in: schematicText)
-        let runtimeCellModels = schematicRuntimeCellModels(
-            in: schematicText,
-            knownSubcircuits: Set(schematicSubcircuits.keys)
-        )
-        let blackboxModels = blackboxModelNames(
-            from: devicePolicySeed,
-            runtimeCellModels: runtimeCellModels
-        )
-        guard !blackboxModels.isEmpty, !topCell.instances.isEmpty else { return nil }
-        var instances: [BlackboxBoundaryInstance] = []
-        for (index, instance) in topCell.instances.enumerated() {
-            guard let child = document.cell(withID: instance.cellID) else { return nil }
-            let normalizedModel = normalizePolicyToken(child.name)
-            guard blackboxModels.contains(normalizedModel) else {
-                continue
-            }
-            guard let modelPorts = schematicSubcircuits[normalizedModel],
-                  let pins = blackboxPins(for: child, modelPorts: modelPorts),
-                  let region = transformedCellBoundingBox(child, transform: instance.transform) else { return nil }
-            let instanceName = sanitizeSPICEToken(instance.name.isEmpty ? "X\(index)" : instance.name)
-            instances.append(BlackboxBoundaryInstance(
-                name: instanceName.uppercased().hasPrefix("X") ? instanceName : "X\(instanceName)",
-                model: child.name,
-                pins: pins,
-                region: region
-            ))
-        }
+        let instances = blackboxBoundaryInstances(document: document, topCell: topCell,
+            schematicText: schematicText, devicePolicySeed: devicePolicySeed)
         guard !instances.isEmpty else { return nil }
 
+        let schematicSubcircuits = schematicSubcircuitPorts(in: schematicText)
         let blackboxRegions = instances.map(\.region)
         let filteredNetlist = ExtractedSPICEProjection(
             devices: netlist.devices.filter { device in

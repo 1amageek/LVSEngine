@@ -1,6 +1,8 @@
 import CircuiteFoundation
 import Foundation
 import LVSCore
+import LVSRuntime
+import LVSPersistence
 import Testing
 
 @Suite("LVS execution provenance")
@@ -99,5 +101,77 @@ struct LVSExecutionProvenanceTests {
 
         #expect(first.map(\.reference) == second.map(\.reference))
         #expect(first.map(\.availability) != second.map(\.availability))
+    }
+}
+
+
+extension LVSExecutionProvenanceTests {
+    @Test func nativeGateBindsIncludedSourceAndRejectsItsDrift() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "lvs-source-gate-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) } }
+        let source = root.appending(path: "top.spice")
+        let included = root.appending(path: "included.spice")
+        try Data(".include \"included.spice\"\n".utf8).write(to: source)
+        try Data(".subckt TOP a b\nR1 a b 1k\n.ends\n".utf8).write(to: included)
+        let request = LVSRequest(layoutNetlistURL: source, schematicNetlistURL: source,
+            topCell: "TOP", backendSelection: .init(backendID: "native"))
+        let bindings = try LVSExecutionProvenance.captureInputBindings(for: request)
+        #expect(bindings.contains { $0.matchesLocalFileURL(included) })
+        try Data(".subckt TOP a b\nR1 a b 2k\n.ends\n".utf8).write(to: included)
+        #expect(!LVSExecutionProvenance.verifyInputBindings(bindings, for: request))
+    }
+}
+
+
+extension LVSExecutionProvenanceTests {
+    @Test func nativeGateRetainedClosureReplaysWithoutOriginalsAndRejectsTamper() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "lvs-replay-gate-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) } }
+        let source = root.appending(path: "top.spice")
+        let included = root.appending(path: "included.spice")
+        try Data(".include \"included.spice\"\n".utf8).write(to: source)
+        try Data(".subckt TOP a b\nR1 a b 1k\n.ends\n".utf8).write(to: included)
+        let execution = try await DefaultLVSEngine(backend: nil, layoutNetlistExtractor: nil).run(
+            LVSRequest(layoutNetlistURL: source, schematicNetlistURL: source, topCell: "TOP",
+                workingDirectory: root, backendSelection: .init(backendID: "native")))
+        #expect(execution.result.passed)
+        let manifestURL = try #require(execution.artifactManifestURL)
+        let retainedRoot = root.appending(path: "retained-root.spice")
+        try Data(contentsOf: source).write(to: retainedRoot)
+        #expect(throws: LVSError.self) {
+            try LVSSPICEDocumentLoader(sourceMaterializations: [source.resolvingSymlinksInPath(): retainedRoot])
+                .load(url: source)
+        }
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.removeItem(at: included)
+        let store = LVSArtifactStore()
+        let replay = try store.loadRetainedSPICESource(manifestURL: manifestURL, inputID: "input-schematic-netlist")
+        #expect(replay.text.contains("R1 a b 1k"))
+        #expect(replay.sourceURLs.count == 2)
+        let manifest = try JSONDecoder().decode(LVSArtifactManifest.self, from: Data(contentsOf: manifestURL))
+        let dependency = try #require(manifest.inputs.first { $0.kind == .sourceDependency })
+        let retained = root.appending(path: dependency.path)
+        try Data("tampered".utf8).write(to: retained)
+        #expect(throws: LVSError.self) {
+            try store.loadRetainedSPICESource(manifestURL: manifestURL, inputID: "input-schematic-netlist")
+        }
+    }
+
+    @Test func nativeGateFailedPublicationLeavesNoPublishedReport() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "lvs-publication-gate-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) } }
+        let source = root.appending(path: "top.spice")
+        try Data(".subckt TOP a b\nR1 a b 1k\n.ends\n".utf8).write(to: source)
+        let execution = try await DefaultLVSEngine(backend: nil, layoutNetlistExtractor: nil).run(
+            LVSRequest(layoutNetlistURL: source, schematicNetlistURL: source, topCell: "TOP",
+                workingDirectory: root, backendSelection: .init(backendID: "native")))
+        let failedDirectory = root.appending(path: "failed-publication")
+        try Data("modified-source".utf8).write(to: source)
+        #expect(throws: LVSError.self) { try LVSArtifactStore().save(execution, to: failedDirectory) }
+        let files = try FileManager.default.contentsOfDirectory(atPath: failedDirectory.path)
+        #expect(!files.contains { $0.hasPrefix("lvs-report-") || $0.hasPrefix("lvs-artifact-manifest-") })
     }
 }

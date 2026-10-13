@@ -159,28 +159,27 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
 
         let processResult: TimedProcessResult
         do {
-            processResult = try await TimedProcessRunner(
-                timeoutSeconds: timeoutSeconds,
-                terminationGraceSeconds: 0.1,
-                pipeDrainGraceSeconds: 0.05
-            ).run(
-                process: process,
-                cancellationCheck: cancellationCheck
-            )
+            processResult = try await runControlledProcess(process, timeoutSeconds: timeoutSeconds, cancellationCheck: cancellationCheck)
         } catch let error as TimedProcessError {
             switch error {
-            case .cancelled(_, let standardOutput, let standardError):
-                let output = [standardOutput, standardError]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n")
-                throw LVSError.cancelled(output.isEmpty ? "Magic LVS extraction process was cancelled." : output)
-            case .cancellationCheckFailed(_, let message, let standardOutput, let standardError):
-                let output = [standardOutput, standardError, message]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n")
-                throw LVSError.backendFailed(output)
-            default:
-                throw error
+            case .invalidConfiguration(let message): throw LVSError.invalidInput(message)
+            case .launchFailed(let path, let message):
+                throw LVSError.backendFailed("Could not launch \(path): \(message)")
+            case .executionFailed(let failure):
+                if let cleanup = failure.cleanupHandle {
+                    do { try await cleanup.close(timeoutSeconds: 2) }
+                    catch {
+                        // Preserve the typed lower failure and its pending cleanup owner.
+                        throw TimedProcessError.executionFailed(failure)
+                    }
+                }
+                let output = [failure.standardOutput, failure.standardError]
+                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                switch failure.cause {
+                case .cancelled: throw LVSError.cancelled(output)
+                case .timedOut(let seconds): throw LVSError.timedOut("Process exceeded \(seconds) seconds.\n\(output)")
+                default: throw LVSError.backendFailed("Process failed: \(failure.cause)\n\(output)")
+                }
             }
         }
         let output = [processResult.standardOutput, processResult.standardError].joined(separator: "\n")
@@ -315,4 +314,44 @@ public struct MagicLayoutNetlistExtractor: LVSLayoutNetlistExtracting {
         }
         return stem
     }
+    private func runControlledProcess(_ process: Process, timeoutSeconds: Double,
+        cancellationCheck: LVSExecutionCancellationCheck?) async throws -> TimedProcessResult {
+        guard let executable = process.executableURL else {
+            throw LVSError.invalidInput("Process executable is required.")
+        }
+        let arguments = process.arguments ?? []
+        let environment = process.environment
+        let directory = process.currentDirectoryURL
+        let control = TimedProcessControl()
+        let runner = TimedProcessRunner(timeoutSeconds: timeoutSeconds,
+            terminationGraceSeconds: 0.1, pipeDrainGraceSeconds: 0.05,
+            maximumOutputByteCount: 16 * 1_024 * 1_024, cleanupTimeoutSeconds: 2)
+        return try await withThrowingTaskGroup(of: TimedProcessResult.self) { group in
+            group.addTask {
+                try await runner.run(executableURL: executable, arguments: arguments,
+                    environment: environment, workingDirectory: directory, control: control)
+            }
+            if let cancellationCheck {
+                group.addTask {
+                    var checking = true
+                    while !Task.isCancelled {
+                        if checking {
+                            do {
+                                if try await cancellationCheck() { control.requestCancellation(); checking = false }
+                            } catch {
+                                control.requestFailure(reason: error.localizedDescription)
+                                checking = false
+                            }
+                        }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    throw CancellationError()
+                }
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
+        }
+    }
+
 }

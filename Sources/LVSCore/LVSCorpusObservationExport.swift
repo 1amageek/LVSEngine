@@ -1,5 +1,6 @@
 import Foundation
 import CircuiteFoundation
+import CircuiteFoundationFoundation
 
 public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
     public static let currentSchemaVersion = 5
@@ -77,6 +78,7 @@ public struct LVSCorpusObservationExport: Sendable, Hashable, Codable {
         recordID: String? = nil,
         observedAt: Date = Date()
     ) throws {
+        _ = try ArtifactLocation(workspaceRelativePath: reportPath)
         let assessment = LVSCorpusEvidenceAssessment(report: report)
         var failureCodes = report.assessment.findings.map(\.code) + assessment.failureCodes
         failureCodes = Array(Set(failureCodes)).sorted()

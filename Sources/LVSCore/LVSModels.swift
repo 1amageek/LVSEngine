@@ -600,6 +600,7 @@ public struct LVSArtifactRecord: Sendable, Hashable, Codable {
         case layout
         case layoutNetlist
         case schematicNetlist
+        case sourceDependency
         case technology
         case extractionProfile
         case extractionDeck

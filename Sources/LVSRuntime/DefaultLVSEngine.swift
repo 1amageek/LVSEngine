@@ -47,13 +47,17 @@ public struct DefaultLVSEngine: LVSExecuting {
         _ request: LVSRequest,
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> LVSExecutionResult {
+        var executionRequest = request
         do {
-            return try await runAttempt(request, cancellationCheck: cancellationCheck)
+            if backends[request.backendSelection.backendID] != nil {
+                executionRequest = try requestWithBoundInputArtifacts(request)
+            }
+            return try await runAttempt(request, executionRequest: executionRequest, cancellationCheck: cancellationCheck)
         } catch {
             if let directory = request.workingDirectory,
                shouldPersistFailure(error) {
                 do {
-                    try persistFailedAttempt(error, request: request, directory: directory)
+                    try persistFailedAttempt(error, request: executionRequest, directory: directory)
                 } catch let persistenceError {
                     throw LVSError.executionAndEvidencePersistenceFailed(
                         execution: error.localizedDescription,
@@ -86,6 +90,7 @@ public struct DefaultLVSEngine: LVSExecuting {
         request: LVSRequest,
         directory: URL
     ) throws {
+        let request = try requestWithBoundInputArtifacts(request)
         let startedAt = Date()
         let failure = failureContract(for: error)
         let diagnostic = LVSDiagnostic(
@@ -107,7 +112,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             logPath: "",
             diagnostics: [diagnostic]
         )
-        let inputs = try LVSExecutionProvenance.captureInputArtifacts(for: request)
+        let inputs = request.executionInputArtifacts
         let provenance = try LVSExecutionProvenance.make(
             request: request,
             result: result,
@@ -182,6 +187,7 @@ public struct DefaultLVSEngine: LVSExecuting {
 
     private func runAttempt(
         _ request: LVSRequest,
+        executionRequest: LVSRequest,
         cancellationCheck: LVSExecutionCancellationCheck?
     ) async throws -> LVSExecutionResult {
         let backendID = request.backendSelection.backendID
@@ -194,11 +200,27 @@ public struct DefaultLVSEngine: LVSExecuting {
             guard request.layoutGDSURL != nil else {
                 throw LVSError.invalidInput("native-gds LVS requires layoutGDSURL")
             }
-            let executionRequest = try requestWithBoundInputArtifacts(request)
             var directResult = try await runBackend(
                 backend,
                 request: executionRequest,
                 cancellationCheck: cancellationCheck
+            )
+            directResult = LVSExecutionResult(
+                request: request,
+                comparisonRequest: directResult.comparisonRequest,
+                result: directResult.result,
+                extractedLayoutNetlistURL: directResult.extractedLayoutNetlistURL,
+                waiverReport: directResult.waiverReport,
+                devicePolicyReport: directResult.devicePolicyReport,
+                reportURL: directResult.reportURL,
+                artifactManifestURL: directResult.artifactManifestURL,
+                correspondence: directResult.correspondence,
+                correspondenceURL: directResult.correspondenceURL,
+                extractionReportURL: directResult.extractionReportURL,
+                transformLedgerURL: directResult.transformLedgerURL,
+                extractionEvidence: directResult.extractionEvidence,
+                layoutNetlistExtraction: directResult.layoutNetlistExtraction,
+                provenance: directResult.provenance
             )
             directResult = try applyWaivers(to: directResult)
             if let directory = request.workingDirectory {
@@ -224,7 +246,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             return directResult
         }
 
-        let executionInputBindings = try LVSExecutionProvenance.captureInputBindings(for: request)
+        let executionInputBindings = executionRequest.executionInputBindings
         let (layoutNetlistURL, layoutNetlistExtraction) = try await resolveLayoutNetlist(
             request: request,
             artifactDirectory: artifactDirectory,

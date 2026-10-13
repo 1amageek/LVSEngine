@@ -26,7 +26,12 @@ private extension TestLVSCancellableBackend {
 }
 
 private actor CancellationProbe {
+    private(set) var wasStarted = false
     private(set) var wasCancelled = false
+
+    func recordStart() {
+        wasStarted = true
+    }
 
     func recordCancellation() {
         wasCancelled = true
@@ -35,6 +40,41 @@ private actor CancellationProbe {
 
 @Suite("Default LVS engine")
 struct DefaultLVSEngineTests {
+    @Test(.timeLimit(.minutes(1))) func nativeGateTaskCancellationRetainsBoundFailureEvidence() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let layoutURL = directory.appending(path: "layout.spice")
+        let schematicURL = directory.appending(path: "schematic.spice")
+        let source = ".subckt top in out\nR1 in out 1k\n.ends top\n"
+        try source.write(to: layoutURL, atomically: true, encoding: .utf8)
+        try source.write(to: schematicURL, atomically: true, encoding: .utf8)
+        let probe = CancellationProbe()
+        let engine = DefaultLVSEngine(backends: [SlowCancellableLVSBackend(cancellationProbe: probe)],
+            layoutNetlistExtractor: nil)
+        let request = LVSRequest(layoutNetlistURL: layoutURL, schematicNetlistURL: schematicURL,
+            topCell: "top", workingDirectory: directory,
+            backendSelection: LVSBackendSelection(backendID: "slow-cancellable"))
+        let task = Task { try await engine.run(request) }
+        while !(await probe.wasStarted) { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("Cancelled execution unexpectedly completed")
+        } catch let error as LVSError {
+            guard case .cancelled = error else { Issue.record("Unexpected failure: \(error)"); return }
+        } catch is CancellationError {
+            // The deadline race preserves the caller task's original cancellation.
+        }
+        let manifests = try FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("lvs-artifact-manifest-") }
+        #expect(manifests.count == 1)
+        let manifestURL = try #require(manifests.first)
+        let manifest = try JSONDecoder().decode(LVSArtifactManifest.self, from: Data(contentsOf: manifestURL))
+        #expect(manifest.executionStatus == .cancelled)
+        #expect(manifest.inputs.count == 2)
+        #expect(await probe.wasCancelled)
+    }
+
     @Test func backendDeadlineIsEnforced() async throws {
         let directory = try makeTemporaryDirectory()
         defer { removeTemporaryDirectory(directory) }
@@ -132,8 +172,8 @@ struct DefaultLVSEngineTests {
         defer { removeTemporaryDirectory(directory) }
         let layoutURL = directory.appending(path: "layout.spice")
         let schematicURL = directory.appending(path: "schematic.spice")
-        try ".subckt top in out\n.ends top\n".write(to: layoutURL, atomically: true, encoding: .utf8)
-        try ".subckt top in out\n.ends top\n".write(to: schematicURL, atomically: true, encoding: .utf8)
+        try ".subckt top in out\nR1 in out 1k\n.ends top\n".write(to: layoutURL, atomically: true, encoding: .utf8)
+        try ".subckt top in out\nR1 in out 1k\n.ends top\n".write(to: schematicURL, atomically: true, encoding: .utf8)
 
         let execution = try await DefaultLVSEngine().run(LVSRequest(
             layoutNetlistURL: layoutURL,
@@ -543,17 +583,20 @@ struct DefaultLVSEngineTests {
         )
         try "{}".write(to: technologyURL, atomically: true, encoding: .utf8)
 
-        let result = try await DefaultLVSEngine(
-            backend: StubNativeGDSLVSBackend(),
-            layoutNetlistExtractor: FailingLayoutNetlistExtractor()
-        ).run(LVSRequest(
+        let request = LVSRequest(
             layoutGDSURL: layoutGDSURL,
             schematicNetlistURL: schematicNetlistURL,
             topCell: "inv",
             technologyURL: technologyURL,
             workingDirectory: directory,
             backendSelection: LVSBackendSelection(backendID: "native-gds")
-        ))
+        )
+        let result = try await DefaultLVSEngine(
+            backend: StubNativeGDSLVSBackend(),
+            layoutNetlistExtractor: FailingLayoutNetlistExtractor()
+        ).run(request)
+        #expect(result.request == request)
+        #expect(!result.comparisonRequest.executionInputBindings.isEmpty)
 
         #expect(result.result.passed)
         #expect(result.request.layoutGDSURL == layoutGDSURL)
@@ -1478,6 +1521,7 @@ struct DefaultLVSEngineTests {
             _ request: LVSRequest,
             cancellationCheck: LVSExecutionCancellationCheck?
         ) async throws -> LVSExecutionResult {
+            await cancellationProbe.recordStart()
             do {
                 try await Task.sleep(for: .seconds(1))
             } catch is CancellationError {

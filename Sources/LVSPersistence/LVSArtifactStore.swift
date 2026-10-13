@@ -9,6 +9,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
     public func save(_ executionResult: LVSExecutionResult, to directory: URL) throws -> LVSArtifactSaveResult {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var unpublishedOutputs: [URL] = []
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let reportURL = directory.appending(path: "lvs-report-\(UUID().uuidString).json")
@@ -16,6 +17,7 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
             let correspondenceURL = executionResult.correspondence.map { _ in
                 directory.appending(path: "lvs-correspondence-\(UUID().uuidString).json")
             }
+            unpublishedOutputs = [reportURL, manifestURL] + (correspondenceURL.map { [$0] } ?? [])
             if let correspondence = executionResult.correspondence, let correspondenceURL {
                 try encoder.encode(correspondence).write(to: correspondenceURL, options: [.atomic])
             }
@@ -48,16 +50,57 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
             )
             let manifestData = try encoder.encode(manifest)
             try manifestData.write(to: manifestURL, options: [.atomic])
+            unpublishedOutputs.removeAll()
             return LVSArtifactSaveResult(
                 reportURL: reportURL,
                 manifestURL: manifestURL,
                 correspondenceURL: correspondenceURL
             )
-        } catch let error as LVSError {
-            throw error
         } catch {
-            throw LVSError.artifactWriteFailed(error.localizedDescription)
+            var cleanupIssues: [String] = []
+            for url in unpublishedOutputs where FileManager.default.fileExists(atPath: url.path) {
+                do { try FileManager.default.removeItem(at: url) }
+                catch { cleanupIssues.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            let suffix = cleanupIssues.isEmpty ? "" : "; unpublished output cleanup failed: " + cleanupIssues.joined(separator: ", ")
+            throw LVSError.artifactWriteFailed(error.localizedDescription + suffix)
         }
+    }
+
+    /// Replays the original relative include/library resolution using verified retained bytes.
+    public func loadRetainedSPICESource(manifestURL: URL, inputID: String) throws -> LVSSPICESourceDocument {
+        let manifest = try JSONDecoder().decode(LVSArtifactManifest.self, from: Data(contentsOf: manifestURL))
+        let base = manifestURL.deletingLastPathComponent()
+        guard let root = manifest.inputs.first(where: { $0.id == inputID }),
+              root.kind == .layoutNetlist || root.kind == .schematicNetlist,
+              let rootReference = root.sourceReference, let rootAvailability = root.sourceAvailability else {
+            throw LVSError.invalidInput("Retained SPICE root requires an exact source binding.")
+        }
+        var materializations: [URL: URL] = [:]
+        var identities: [URL: ArtifactReference] = [:]
+        for record in manifest.inputs where record.sourceReference?.kind == .netlist {
+            guard let reference = record.sourceReference, let availability = record.sourceAvailability,
+                  reference.digest.hexadecimalValue == record.sha256,
+                  record.byteCount.map({ $0 >= 0 && UInt64($0) == reference.byteCount }) == true else {
+                throw LVSError.invalidInput("Retained SPICE source identity is inconsistent.")
+            }
+            let retained = URL(filePath: record.path, relativeTo: base).standardizedFileURL
+            guard isContained(retained, in: base),
+                  try LVSArtifactBinding.local(logicalID: record.id, reference: reference,
+                    fileURL: retained).verifyLocalContent() else {
+                throw LVSError.invalidInput("Retained SPICE source bytes are unavailable or modified.")
+            }
+            let original = try LVSArtifactBinding(logicalID: record.id, reference: reference,
+                availability: availability).localFileURL().standardizedFileURL.resolvingSymlinksInPath()
+            guard identities[original] == nil || identities[original] == reference else {
+                throw LVSError.invalidInput("Retained SPICE source has conflicting identities for one original location.")
+            }
+            identities[original] = reference
+            materializations[original] = retained
+        }
+        let sourceURL = try LVSArtifactBinding(logicalID: root.id, reference: rootReference,
+            availability: rootAvailability).localFileURL().standardizedFileURL.resolvingSymlinksInPath()
+        return try LVSSPICEDocumentLoader(sourceMaterializations: materializations).load(url: sourceURL)
     }
 
     private func makeManifest(
@@ -201,6 +244,12 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
                 sourceBindings: sourceBindings,
                 expectedArtifactKind: .constraint
             ))
+        }
+
+        for binding in sourceBindings where binding.logicalID.hasPrefix("source-dependency-") {
+            inputs.append(try record(id: "input-" + binding.logicalID, kind: .sourceDependency,
+                url: binding.localFileURL(), baseDirectory: baseDirectory,
+                sourceBindings: sourceBindings, expectedArtifactKind: .netlist))
         }
 
         var outputs = [
@@ -425,7 +474,10 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
     }
 
     private func sourceLogicalID(for recordID: String) throws -> String {
-        switch recordID {
+        if recordID.hasPrefix("input-source-dependency-") {
+            return String(recordID.dropFirst("input-".count))
+        }
+        return switch recordID {
         case "input-layout": "layout"
         case "input-layout-netlist": "layout-netlist"
         case "input-schematic-netlist": "schematic-netlist"
@@ -469,13 +521,13 @@ public struct LVSArtifactStore: LVSArtifactPersisting {
         data: Data,
         baseDirectory: URL
     ) throws -> URL {
-        if isContained(url, in: baseDirectory) {
-            return url
-        }
+        // Outputs have unique producer-owned names; mutable inputs are always copied.
+        if !id.hasPrefix("input-"), isContained(url, in: baseDirectory) { return url }
         let fileName = safeFileName(url.lastPathComponent, fallback: "artifact")
         let retainedDirectory = baseDirectory
             .appending(path: "retained-artifacts")
             .appending(path: safeFileName(id, fallback: "artifact"))
+            .appending(path: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         let retainedURL = retainedDirectory.appending(path: fileName)
         try FileManager.default.createDirectory(
             at: retainedDirectory,

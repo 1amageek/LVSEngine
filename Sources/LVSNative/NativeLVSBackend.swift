@@ -47,6 +47,33 @@ public struct NativeLVSBackend: LVSCancellableBackend {
             expectedTopCell: request.topCell,
             blackboxModels: blackboxModels
         )
+        return try await compare(request, layout: layout, schematic: schematic,
+            devicePolicySeed: devicePolicySeed, inputArtifacts: inputArtifacts,
+            startedAt: startedAt, cancellationCheck: cancellationCheck)
+    }
+
+    func run(_ request: LVSRequest, layout: NativeLVSNetlist,
+        cancellationCheck: LVSExecutionCancellationCheck?) async throws -> LVSExecutionResult {
+        let startedAt = Date()
+        let inputArtifacts = try LVSExecutionProvenance.captureInputArtifacts(for: request)
+        try await checkCancellation(cancellationCheck)
+        let seed = try loadDevicePolicySeed(from: request.devicePolicyURL)
+        let runtimeModels = try parser.inspectRuntimeCellModels(urls: [request.schematicNetlistURL])
+            .union(layout.runtimeCellModels.map { $0.lowercased() })
+        let schematic = try parser.parse(url: request.schematicNetlistURL,
+            expectedTopCell: request.topCell,
+            blackboxModels: blackboxModelNames(from: seed, runtimeCellModels: runtimeModels))
+        return try await compare(request, layout: layout, schematic: schematic,
+            devicePolicySeed: seed, inputArtifacts: inputArtifacts,
+            startedAt: startedAt, cancellationCheck: cancellationCheck)
+    }
+
+    func compare(_ request: LVSRequest, layout: NativeLVSNetlist, schematic: NativeLVSNetlist,
+        devicePolicySeed: NetgenLVSDevicePolicySeed?, inputArtifacts: [ArtifactReference],
+        startedAt: Date, cancellationCheck: LVSExecutionCancellationCheck?) async throws -> LVSExecutionResult {
+        guard !layout.components.isEmpty, !schematic.components.isEmpty else {
+            throw LVSError.invalidInput("Native LVS requires non-empty compared circuits.")
+        }
         let devicePolicy = try loadDevicePolicy(
             seed: devicePolicySeed,
             policyURL: request.devicePolicyURL,
@@ -69,6 +96,7 @@ public struct NativeLVSBackend: LVSCancellableBackend {
         let canonicalLayout = NativeLVSNetlist(
             topCell: layout.topCell,
             ports: layout.ports,
+            portNetBindings: layout.portNetBindings,
             globalNets: layout.globalNets,
             runtimeCellModels: layout.runtimeCellModels,
             components: canonicalizedComponentsForGraph(
@@ -83,6 +111,7 @@ public struct NativeLVSBackend: LVSCancellableBackend {
         let canonicalSchematic = NativeLVSNetlist(
             topCell: schematic.topCell,
             ports: schematic.ports,
+            portNetBindings: schematic.portNetBindings,
             globalNets: schematic.globalNets,
             runtimeCellModels: schematic.runtimeCellModels,
             components: canonicalizedComponentsForGraph(

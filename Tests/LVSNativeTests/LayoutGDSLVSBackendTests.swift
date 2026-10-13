@@ -7,6 +7,7 @@ import LayoutCore
 import LayoutIO
 import LayoutLVSExtraction
 import LayoutTech
+import LVSNetlistParsing
 @testable import LVSNative
 
 /// Native LVS on STANDARD inputs: an in-code generated MOSFET goes
@@ -534,16 +535,52 @@ struct LayoutGDSLVSBackendTests {
             viaX: leftRouteX - 1.0
         )
 
-        let top = LayoutCell(
+        var top = LayoutCell(
             name: "TOP",
             shapes: firstPlaced.shapes + secondPlaced.shapes + m2Routes.flatMap(\.shapes) + gateRoutes + bulkRoutes,
             vias: firstPlaced.vias + secondPlaced.vias + m2Routes.flatMap(\.vias),
             labels: firstPlaced.labels + secondPlaced.labels
         )
-        let document = LayoutDocument(name: "TOP", cells: [top], topCellID: top.id)
+        let sourceUnits = try declareSourcePorts(["d", "g", "s", "b"], in: &top, tech: tech)
+        let document = LayoutDocument(name: "TOP", units: sourceUnits, cells: [top], topCellID: top.id)
         let url = root.appending(path: "series-nmos.\(fileExtension)")
         try MaskDataFormatConverter(tech: tech).exportDocument(document, to: url, format: format)
         return url
+    }
+
+    private func declareSourcePorts(_ names: [String], in cell: inout LayoutCell,
+        tech: LayoutTechDatabase, aliases: [String: String] = [:]) throws -> LayoutUnits {
+        var definitions: [String] = []
+        var replacements: [String: Int] = [:]
+        for name in names {
+            let netName = aliases[name] ?? name
+            let label = try #require(cell.labels.first { $0.text == netName })
+            let shapeIndex = try #require(cell.shapes.firstIndex {
+                $0.layer == label.layer && LayoutGeometryAnalysis.boundingBox(for: $0.geometry).contains(label.position)
+            })
+            let rect = LayoutGeometryAnalysis.boundingBox(for: cell.shapes[shapeIndex].geometry)
+            func dbu(_ value: Double) -> Int { Int((value * 2000).rounded()) }
+            definitions.append(" - \(name) + NET \(netName) + DIRECTION INOUT + LAYER \(label.layer.name) ( 0 0 ) ( \(dbu(rect.size.width)) \(dbu(rect.size.height)) ) + FIXED ( \(dbu(rect.minX)) \(dbu(rect.minY)) ) N ;")
+            if aliases[name] == nil { replacements[name] = shapeIndex }
+        }
+        let netNames = Set(names.map { aliases[$0] ?? $0 }).sorted()
+        let netDefinitions = netNames.map { name in
+            " - \(name) " + names.filter { (aliases[$0] ?? $0) == name }.map { "( PIN \($0) )" }.joined(separator: " ") + " ;"
+        }
+        let source = "VERSION 5.8 ; DESIGN TOP ; UNITS DISTANCE MICRONS 2000 ; PINS \(names.count) ;\n"
+            + definitions.joined(separator: "\n") + "\nEND PINS NETS \(netNames.count) ;\n"
+            + netDefinitions.joined(separator: "\n") + "\nEND NETS END DESIGN"
+        let sourceDocument = try MaskDataFormatConverter(tech: tech).importFromData(Data(source.utf8), format: .def)
+        let declared = try #require(sourceDocument.cells.first)
+        for shape in declared.shapes {
+            let name = try #require(shape.properties["def.pin.name"])
+            if let index = replacements[name] { cell.shapes[index] = shape }
+            else { cell.shapes.append(shape) }
+        }
+        cell.pins = declared.pins
+        cell.nets = declared.nets
+        cell.labels.removeAll { names.contains($0.text) }
+        return sourceDocument.units
     }
 
     private func makeDeviceCell(
@@ -1944,5 +1981,152 @@ struct LayoutGDSLVSBackendTests {
         } catch {
             Issue.record("Failed to remove temporary directory: \(error.localizedDescription)")
         }
+    }
+}
+
+
+extension LayoutGDSLVSBackendTests {
+    private func nativeGateRequest(in root: URL, options: LVSOptions = LVSOptions(),
+        terminalPolicy: URL? = nil, modelPolicy: URL? = nil,
+        devicePolicy: URL? = nil, schematic: String = ".subckt TOP d g s b\nM1 d g s b nmos W=2u L=0.18u\n.ends\n") throws -> LVSRequest {
+        LVSRequest(layoutGDSURL: try writeDeviceLayout(in: root),
+            schematicNetlistURL: try writeSchematic(schematic, in: root), topCell: "TOP",
+            technologyURL: try writeTech(in: root),
+            extractionProfileURL: try writeExtractionProfile(in: root),
+            extractionDeckURL: try writeExtractionDeck(in: root),
+            modelEquivalenceURL: modelPolicy, terminalEquivalenceURL: terminalPolicy,
+            devicePolicyURL: devicePolicy, workingDirectory: root,
+            backendSelection: .init(backendID: "native-gds"), options: options)
+    }
+
+    @Test func nativeGateRejectsMalformedTerminalPolicyWithoutDeviceSeed() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        let policy = root.appending(path: "terminal.json")
+        try Data("{}".utf8).write(to: policy)
+        let request = try nativeGateRequest(in: root, terminalPolicy: policy)
+        await #expect(throws: LVSError.self) { try await LayoutGDSLVSBackend().run(request) }
+    }
+
+    @Test func nativeGateAppliesExplicitModelAliasWithoutDeviceSeed() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        let policy = root.appending(path: "models.json")
+        try JSONEncoder().encode(LVSModelEquivalencePolicy(groups: [
+            .init(canonicalModel: "nmos", aliases: ["alias_nmos"])
+        ])).write(to: policy)
+        let request = try nativeGateRequest(in: root, modelPolicy: policy,
+            schematic: ".subckt TOP d g s b\nM1 d g s b alias_nmos W=2u L=0.18u\n.ends\n")
+        let execution = try await LayoutGDSLVSBackend().run(request)
+        #expect(execution.result.passed)
+    }
+
+    @Test func nativeGateHonorsWorkingSetAndDepthBudgets() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        for options in [LVSOptions(maximumWorkingSetBytes: 1), LVSOptions(maximumSearchDepth: 0)] {
+            let request = try nativeGateRequest(in: root, options: options)
+            do {
+                let execution = try await LayoutGDSLVSBackend().run(request)
+                #expect(execution.result.verdict == .blocked)
+                #expect(!execution.result.passed)
+            } catch let error as LVSError {
+                switch error {
+                case .resourceLimitExceeded, .invalidInput: break
+                default: Issue.record(error)
+                }
+            }
+        }
+    }
+
+    @Test func nativeGateExtractionOutputsRemainUnchangedAcrossRuns() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        let first = try await LayoutGDSLVSBackend().run(nativeGateRequest(in: root))
+        let firstURL = try #require(first.extractionReportURL)
+        let firstBytes = try Data(contentsOf: firstURL)
+        let request = try nativeGateRequest(in: root)
+        _ = try writeDeviceLayout(deviceKindID: "pmos", in: root)
+        let second = try await LayoutGDSLVSBackend().run(request)
+        #expect(firstURL != second.extractionReportURL)
+        let preservedBytes = try Data(contentsOf: firstURL)
+        #expect(firstBytes == preservedBytes)
+    }
+
+    @Test func nativeGateDevicePolicyPreservesExtraExtractedPort() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        let seed = try writeDevicePolicySeed(NetgenLVSDevicePolicySeed(
+            generatedAt: "2026-10-13T00:00:00Z", sourcePath: "fixture.tcl",
+            devices: [.init(deviceName: "nmos", family: "mos", sourceLineNumber: 1,
+                sourceLine: "lappend devices nmos")], policyRules: []), in: root)
+        let request = try nativeGateRequest(in: root, devicePolicy: seed)
+        let tech = LayoutTechDatabase.sampleProcess()
+        let converter = MaskDataFormatConverter(tech: tech)
+        let layoutURL = try #require(request.layoutGDSURL)
+        var document = try converter.importDocument(from: layoutURL, format: .gds)
+        let index = try #require(document.cells.firstIndex { $0.name == "TOP" })
+        let layer = try #require(document.cells[index].shapes.first { $0.layer.name == "M1" }?.layer)
+        document.cells[index].shapes.append(LayoutShape(layer: layer,
+            geometry: .rect(LayoutRect(origin: LayoutPoint(x: 100, y: 100), size: LayoutSize(width: 2, height: 2)))))
+        document.cells[index].labels.append(LayoutLabel(text: "extra", position: LayoutPoint(x: 101, y: 101), layer: layer))
+        document.units = try declareSourcePorts(["d", "g", "s", "b", "extra"], in: &document.cells[index], tech: tech)
+        try converter.exportDocument(document, to: layoutURL, format: .gds)
+        let execution = try await LayoutGDSLVSBackend().run(request)
+        #expect(execution.result.verdict == .mismatch)
+        #expect(execution.result.diagnostics.contains {
+            $0.ruleID == "LVS_PORT_MISMATCH" && $0.effectiveWaiverDisposition == .nonWaivable
+        })
+    }
+
+    @Test func nativeGateDeclaredAliasesPreserveExtractedNetAndPolicyConnectivity() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+        let request = try nativeGateRequest(in: root, schematic: ".subckt TOP d alias_d g s b\nM1 d g s b nmos W=2u L=0.18u\n.ends\n")
+        let tech = LayoutTechDatabase.sampleProcess()
+        let converter = MaskDataFormatConverter(tech: tech)
+        let layoutURL = try #require(request.layoutGDSURL)
+        var document = try converter.importDocument(from: layoutURL, format: .gds)
+        let index = try #require(document.cells.firstIndex { $0.name == "TOP" })
+        document.units = try declareSourcePorts(["d", "alias_d", "g", "s", "b"], in: &document.cells[index],
+            tech: tech, aliases: ["alias_d": "d"])
+        try converter.exportDocument(document, to: layoutURL, format: .gds)
+        let execution = try await LayoutGDSLVSBackend().run(request)
+        #expect(execution.result.verdict == .mismatch)
+        let reportURL = try #require(execution.extractionReportURL)
+        let extraction = try JSONDecoder().decode(LayoutExtractionIR.self, from: Data(contentsOf: reportURL))
+        let drain = try #require(extraction.ports.first { $0.name == "d" })
+        let alias = try #require(extraction.ports.first { $0.name == "alias_d" })
+        #expect(drain.netID == alias.netID)
+        #expect(extraction.isReady)
+        let policy = root.appending(path: "models.json")
+        try JSONEncoder().encode(LVSModelEquivalencePolicy(groups: [
+            .init(canonicalModel: "nmos", aliases: ["alias_nmos"])
+        ])).write(to: policy)
+        let policyRequest = LVSRequest(layoutGDSURL: layoutURL, schematicNetlistURL: request.schematicNetlistURL,
+            topCell: request.topCell, technologyURL: request.technologyURL,
+            extractionProfileURL: request.extractionProfileURL, extractionDeckURL: request.extractionDeckURL,
+            modelEquivalenceURL: policy, workingDirectory: root,
+            backendSelection: LVSBackendSelection(backendID: "native-gds"))
+        let compared = try await LayoutGDSLVSBackend().run(policyRequest)
+        #expect(compared.result.verdict == .mismatch)
+        let connectivityFailure = try #require(compared.result.diagnostics.first {
+            $0.ruleID == "LVS_NET_MISMATCH" && $0.effectiveWaiverDisposition == .nonWaivable
+        })
+        #expect(compared.correspondence != nil)
+        let reviewed = try LVSWaiverReviewer().reviewedDiagnostics(diagnostics: compared.result.diagnostics,
+            waiverFile: LVSWaiverFile(waivers: [.init(id: "alias-connectivity", reason: "Attempted fixture waiver",
+                ruleID: connectivityFailure.ruleID)]))
+        #expect(reviewed.contains { $0.ruleID == connectivityFailure.ruleID && !$0.isWaived && $0.severity == .error })
+        #expect(compared.extractedLayoutNetlistURL == nil)
+        #expect(compared.layoutNetlistExtraction == nil)
+        #expect(compared.extractionReportURL != nil)
+        let semantic = NativeLVSNetlist(topCell: "TOP", ports: ["d", "alias_d", "g", "s", "b"],
+            portNetBindings: ["alias_d": "d"], components: [.init(name: "M1", kind: "mos",
+                pins: ["d", "g", "s", "b"], model: "nmos", parameters: ["w": "2u", "l": "0.18u"])])
+        let identical = try await NativeLVSBackend().compare(policyRequest, layout: semantic, schematic: semantic,
+            devicePolicySeed: nil, inputArtifacts: LVSExecutionProvenance.captureInputArtifacts(for: policyRequest),
+            startedAt: Date(), cancellationCheck: nil)
+        #expect(identical.result.verdict == .match)
     }
 }

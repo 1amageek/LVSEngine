@@ -9,11 +9,12 @@ public struct LVSGraphMatcher: Sendable {
         schematic: LVSGraph,
         budget: LVSMatchBudget = LVSMatchBudget()
     ) throws -> LVSGraphMatchResult {
+        try Task.checkCancellation()
         try validate(layout)
         try validate(schematic)
 
         guard budget.maximumSearchStates > 0,
-              budget.maximumDurationSeconds > 0,
+              budget.maximumDurationSeconds.isFinite, budget.maximumDurationSeconds > 0,
               budget.maximumSearchDepth > 0,
               budget.maximumWorkingSetBytes > 0 else {
             return blocked(reason: "invalid_match_budget")
@@ -101,6 +102,12 @@ public struct LVSGraphMatcher: Sendable {
                 deadline: deadline
             )
         }
+        // Candidate storage uses the matcher's existing 128-byte entry accounting.
+        var candidateEntryCount = 0
+        let baseEntryCount = initialNetMap.count + initialReverseNetMap.count + schematic.devices.count
+        guard baseEntryCount <= budget.maximumWorkingSetBytes / 128 else {
+            return blocked(reason: "match_memory_budget_exceeded")
+        }
         var schematicByShape: [String: [LVSGraphDevice]] = [:]
         schematicByShape.reserveCapacity(schematic.devices.count)
         for (index, device) in schematic.devices.enumerated() {
@@ -114,8 +121,16 @@ public struct LVSGraphMatcher: Sendable {
             if index.isMultiple(of: 1_024) { try Task.checkCancellation() }
             let semanticCandidates = schematicByShape[deviceShape(device), default: []]
             var candidates: [LVSGraphDevice] = []
-            candidates.reserveCapacity(semanticCandidates.count)
-            for candidate in semanticCandidates where parametersMatch(device.parameters, candidate.parameters) {
+            for (candidateIndex, candidate) in semanticCandidates.enumerated() {
+                if candidateIndex.isMultiple(of: 1_024) {
+                    try Task.checkCancellation()
+                    guard clock.now <= deadline else { return blocked(reason: "match_budget_exceeded") }
+                }
+                guard parametersMatch(device.parameters, candidate.parameters) else { continue }
+                guard candidateEntryCount < budget.maximumWorkingSetBytes / 128 - baseEntryCount else {
+                    return blocked(reason: "match_memory_budget_exceeded")
+                }
+                candidateEntryCount += 1
                 candidates.append(candidate)
             }
             if candidates.count > 1 {

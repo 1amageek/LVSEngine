@@ -11,7 +11,7 @@ public struct NativeSPICENetlistParser: Sendable {
     }
 
     public func inspectRuntimeCellModels(url: URL) throws -> Set<String> {
-        let text = try loadNetlistText(url: url, includeStack: [])
+        let text = try LVSSPICEDocumentLoader().load(url: url).text
         return try inspectRuntimeCellModels(text: text)
     }
 
@@ -26,7 +26,7 @@ public struct NativeSPICENetlistParser: Sendable {
         expectedTopCell: String,
         blackboxModels: Set<String> = []
     ) throws -> NativeLVSNetlist {
-        let text = try loadNetlistText(url: url, includeStack: [])
+        let text = try LVSSPICEDocumentLoader().load(url: url).text
         return try parse(
             text: text,
             expectedTopCell: expectedTopCell,
@@ -80,209 +80,6 @@ public struct NativeSPICENetlistParser: Sendable {
             runtimeCellModels: runtimeCellModels.sorted(),
             components: components
         )
-    }
-
-    private func loadNetlistText(url: URL, includeStack: [URL]) throws -> String {
-        let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        if includeStack.contains(canonicalURL) {
-            let chain = (includeStack + [canonicalURL])
-                .map { $0.path(percentEncoded: false) }
-                .joined(separator: " -> ")
-            throw LVSError.invalidInput("Recursive .include detected: \(chain)")
-        }
-        let text: String
-        do {
-            text = try String(contentsOf: canonicalURL, encoding: .utf8)
-        } catch {
-            throw LVSError.invalidInput("Native LVS could not read netlist: \(error.localizedDescription)")
-        }
-        return try resolveExternalReferences(
-            in: text,
-            baseURL: canonicalURL.deletingLastPathComponent(),
-            includeStack: includeStack + [canonicalURL]
-        )
-    }
-
-    private func resolveExternalReferences(
-        in text: String,
-        baseURL: URL,
-        includeStack: [URL]
-    ) throws -> String {
-        var resolvedLines: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = String(rawLine)
-            let directiveLine = stripInlineComment(from: line)
-            if let includePath = try includePath(from: directiveLine) {
-                let includeURL = URL(filePath: includePath, relativeTo: baseURL)
-                    .standardizedFileURL
-                    .resolvingSymlinksInPath()
-                let includedText = try loadNetlistText(url: includeURL, includeStack: includeStack)
-                resolvedLines.append(includedText)
-                continue
-            }
-            if let libraryReference = try libraryReference(from: directiveLine) {
-                let libraryURL = URL(filePath: libraryReference.path, relativeTo: baseURL)
-                    .standardizedFileURL
-                    .resolvingSymlinksInPath()
-                let libraryText = try loadLibrarySection(
-                    url: libraryURL,
-                    sectionName: libraryReference.sectionName,
-                    includeStack: includeStack
-                )
-                resolvedLines.append(libraryText)
-                continue
-            }
-            resolvedLines.append(line)
-        }
-        return resolvedLines.joined(separator: "\n")
-    }
-
-    private func includePath(from line: String) throws -> String? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.hasPrefix("*"),
-              !trimmed.hasPrefix("//") else {
-            return nil
-        }
-        let tokens = directiveTokens(from: trimmed)
-        guard tokens.first?.lowercased() == ".include" else {
-            return nil
-        }
-        guard tokens.count >= 2 else {
-            throw LVSError.invalidInput("Invalid .include line: \(line)")
-        }
-        return tokens[1]
-    }
-
-    private func libraryReference(from line: String) throws -> (path: String, sectionName: String)? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.hasPrefix("*"),
-              !trimmed.hasPrefix("//") else {
-            return nil
-        }
-        let tokens = directiveTokens(from: trimmed)
-        guard tokens.first?.lowercased() == ".lib" else {
-            return nil
-        }
-        guard tokens.count >= 3 else {
-            throw LVSError.invalidInput("Invalid .lib line: \(line)")
-        }
-        return (path: tokens[1], sectionName: tokens[2].lowercased())
-    }
-
-    private func loadLibrarySection(
-        url: URL,
-        sectionName: String,
-        includeStack: [URL]
-    ) throws -> String {
-        let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        if includeStack.contains(canonicalURL) {
-            let chain = (includeStack + [canonicalURL])
-                .map { $0.path(percentEncoded: false) }
-                .joined(separator: " -> ")
-            throw LVSError.invalidInput("Recursive .lib detected: \(chain)")
-        }
-        let text: String
-        do {
-            text = try String(contentsOf: canonicalURL, encoding: .utf8)
-        } catch {
-            throw LVSError.invalidInput("Native LVS could not read library: \(error.localizedDescription)")
-        }
-        let section = try extractLibrarySection(
-            named: sectionName,
-            from: text,
-            sourceURL: canonicalURL
-        )
-        return try resolveExternalReferences(
-            in: section,
-            baseURL: canonicalURL.deletingLastPathComponent(),
-            includeStack: includeStack + [canonicalURL]
-        )
-    }
-
-    private func extractLibrarySection(
-        named sectionName: String,
-        from text: String,
-        sourceURL: URL
-    ) throws -> String {
-        let normalizedSectionName = sectionName.lowercased()
-        var activeSectionName: String?
-        var activeLines: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = String(rawLine)
-            let tokens = directiveTokens(from: stripInlineComment(from: line))
-            if tokens.first?.lowercased() == ".lib", tokens.count == 2 {
-                if let activeSectionName {
-                    throw LVSError.invalidInput(
-                        "Nested .lib section \(tokens[1]) is not supported inside \(activeSectionName)"
-                    )
-                }
-                activeSectionName = tokens[1].lowercased()
-                activeLines = []
-                continue
-            }
-            if tokens.first?.lowercased() == ".endl" {
-                guard let currentSectionName = activeSectionName else {
-                    continue
-                }
-                let closingSectionName = tokens.dropFirst().first?.lowercased()
-                guard closingSectionName == nil || closingSectionName == currentSectionName else {
-                    throw LVSError.invalidInput(
-                        "Mismatched .endl \(closingSectionName ?? "") for .lib section \(currentSectionName)"
-                    )
-                }
-                if currentSectionName == normalizedSectionName {
-                    return activeLines.joined(separator: "\n")
-                }
-                activeSectionName = nil
-                activeLines = []
-                continue
-            }
-            if activeSectionName != nil {
-                activeLines.append(line)
-            }
-        }
-        if activeSectionName == normalizedSectionName {
-            throw LVSError.invalidInput(
-                "Unterminated .lib section \(sectionName) in \(sourceURL.path(percentEncoded: false))"
-            )
-        }
-        throw LVSError.invalidInput(
-            ".lib section \(sectionName) was not found in \(sourceURL.path(percentEncoded: false))"
-        )
-    }
-
-    private func directiveTokens(from line: String) -> [String] {
-        var tokens: [String] = []
-        var current = ""
-        var quote: Character?
-        for character in line {
-            if let activeQuote = quote {
-                if character == activeQuote {
-                    quote = nil
-                } else {
-                    current.append(character)
-                }
-                continue
-            }
-            if character == "\"" || character == "'" {
-                quote = character
-                continue
-            }
-            if character.isWhitespace {
-                if !current.isEmpty {
-                    tokens.append(current)
-                    current = ""
-                }
-                continue
-            }
-            current.append(character)
-        }
-        if !current.isEmpty {
-            tokens.append(current)
-        }
-        return tokens
     }
 
     private func parseGlobalNets(from lines: [String]) -> [String] {

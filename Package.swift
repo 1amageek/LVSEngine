@@ -8,12 +8,12 @@ let circuiteFoundationDependency: Package.Dependency = .package(
 
 let signoffToolSupportDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/SignoffToolSupport.git",
-    exact: "26.812.0"
+    revision: "9cca85eb46bdec65d5c054d43a9f00a892490160"
 )
 
 let semiconductorLayoutDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/semiconductor-layout.git",
-    revision: "17278fb7340e98a7af5a960766083c0e0c39f69b"
+    revision: "f66c9b0e71b8dfb346bf195ff963f09f231cdba3"
 )
 
 let package = Package(

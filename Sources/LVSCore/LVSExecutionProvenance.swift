@@ -188,6 +188,16 @@ public enum LVSExecutionProvenance {
                 format: .spice
             )
         ))
+        let roots = [request.layoutNetlistURL, Optional(request.schematicNetlistURL)].compactMap { $0 }
+        let rootPaths = Set(roots.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        var sourceURLs: Set<URL> = []
+        let loader = LVSSPICEDocumentLoader(maximumByteCount: request.options.effectiveMaximumWorkingSetBytes,
+            maximumDepth: request.options.effectiveMaximumSearchDepth)
+        for root in roots { sourceURLs.formUnion(try loader.load(url: root).sourceURLs) }
+        for (index, source) in sourceURLs.filter({ !rootPaths.contains($0.path) }).sorted(by: { $0.path < $1.path }).enumerated() {
+            specifications.append(("source-dependency-\(index)", source,
+                try locator(url: source, kind: .netlist, format: .spice)))
+        }
         for input in optionalInputs(request) {
             specifications.append((
                 input.logicalID,
