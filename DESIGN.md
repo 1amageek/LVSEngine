@@ -119,3 +119,17 @@ Native fixture and API/actual executable regressions prove these development
 contracts. Exact adopted Xcircuite feedback proves composition separately; neither
 establishes process qualification. Public request/result schemas, existing native
 primitive/policy coverage and intentional unsupported cases remain unchanged.
+
+## Dependency revision compatibility
+
+Foundation `c952ac5` preserves the consumed Core, Foundation conversion and Crypto
+source trees; added Linux FileSystem support retains the existing macOS contract.
+Layout `fb5b979` and its Mask `272a877` dependency preserve production and test
+sources from the previously verified `f66c9b0` and `c00511a` revisions.
+LVSEngine production and test sources remain unchanged from `22faeb3`.
+Native adoption verifies explicit model aliases, source-port connectivity and typed
+policy refusal through existing APIs and the actual CLI. Published artifact bytes
+remain verified; original matching, source and corpus proofs retain their scope.
+Exact pins, source hashes and consuming results belong to the
+[compatibility evidence](../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-lvs/completion.json).
+This is macOS CPU compatibility, not process, Metal or release qualification.
