@@ -47,6 +47,36 @@ struct NetgenLVSReportParserTests {
         #expect(report.executionStatus == .completed)
         #expect(report.diagnostics.count == 1)
         #expect(report.diagnostics[0].ruleID == "LVS_MISMATCH")
+        #expect(report.verdict == .blocked)
+    }
+
+    @Test(arguments: [
+        "LVS_RESULT status=unknown",
+        "LVS_RESULT_EXTRA status=mismatch",
+        "LVS_RESULT status=match status=mismatch",
+        "LVS_RESULT status=mismatch\nLVS_RESULT status=match",
+        "MISMATCH rule=LVS_MISMATCH\nLVS_RESULT status=match",
+        "ERROR rule=DRIVER\nLVS_RESULT status=mismatch",
+        "LVS_DONE\nLVS_RESULT status=match",
+    ])
+    func ambiguousResultCannotEstablishVerdict(_ output: String) {
+        let report = NetgenLVSReportParser().parse(
+            logPath: "/tmp/lvs.log", rawOutput: output + "\nLVS_DONE", success: true
+        )
+        #expect(report.readiness == .blocked)
+        #expect(report.verdict == .blocked)
+        #expect(!report.blockingReasons.isEmpty)
+    }
+
+    @Test func explicitNegativeVerdictKeepsTheDriverDiagnostic() {
+        let report = NetgenLVSReportParser().parse(
+            logPath: "/tmp/lvs.log",
+            rawOutput: "MISMATCH rule=LVS_MISMATCH\nLVS_RESULT status=mismatch\nLVS_DONE",
+            success: true
+        )
+        #expect(report.verdict == .mismatch)
+        #expect(report.readiness == .ready)
+        #expect(report.diagnostics.map(\.ruleID) == ["LVS_MISMATCH"])
     }
 
     @Test func nonMatchingResultStatusFailsWithoutMismatchLine() {

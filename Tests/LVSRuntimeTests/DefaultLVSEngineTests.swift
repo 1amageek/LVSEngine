@@ -225,6 +225,10 @@ struct DefaultLVSEngineTests {
         #expect(result.extractedLayoutNetlistURL?.lastPathComponent.hasPrefix("inv.extracted") == true)
         #expect(result.request == request)
         #expect(result.comparisonRequest.layoutNetlistURL == directory.appending(path: "inv.extracted.spice"))
+        let captured = try LVSExecutionProvenance.captureInputBindings(for: result.comparisonRequest)
+        #expect(result.comparisonRequest.executionInputBindings == captured)
+        #expect(result.provenance.inputs == captured.map(\.reference))
+        #expect(captured.first == result.layoutNetlistExtraction?.netlist)
         #expect(result.layoutNetlistExtraction?.provenance.producer.identifier == "stub-layout-netlist-extractor")
         let expectedLayoutDigest = try sha256(layoutGDSURL)
         #expect(result.layoutNetlistExtraction?.provenance.inputs.contains(where: {
@@ -694,6 +698,46 @@ struct DefaultLVSEngineTests {
         #expect(manifest.diagnosticSummary.waivedErrorCount == 1)
         #expect(manifest.waiverReport == waiverReport)
         #expect(manifest.inputs.contains { $0.id == "input-waivers" && $0.kind == .waiver && $0.sha256 != nil })
+    }
+
+    @Test(arguments: [false, true])
+    func blockedVerdictCannotAgreeWithMismatch(blockPrimary: Bool) async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        for name in ["layout.spice", "schematic.spice"] {
+            try ".subckt inv in out\nR1 in out 1k\n.ends inv\n".write(
+                to: directory.appending(path: name), atomically: true, encoding: .utf8
+            )
+        }
+        let specURL = directory.appending(path: "corpus.json")
+        let spec = LVSCorpusSpec(cases: [
+            LVSCorpusCase(
+                caseID: "blocked-verdict", layoutNetlistPath: "layout.spice",
+                schematicNetlistPath: "schematic.spice", topCell: "inv",
+                backendID: blockPrimary ? "blocked-stub" : "violation-stub",
+                oracleBackendID: blockPrimary ? "violation-stub" : "blocked-stub",
+                expectedPassed: false, expectedActiveErrorRuleIDs: ["oracle.port"],
+                oracleComparisonMode: .verdict
+            )
+        ])
+        try writeJSON(spec, to: specURL)
+        let engine = DefaultLVSEngine(
+            backends: [ViolationStubLVSBackend(), ViolationStubLVSBackend(blocked: true)],
+            layoutNetlistExtractor: nil
+        )
+        let report = try await LVSCorpusRunner(engine: engine).run(
+            specURL: specURL, outputDirectory: directory.appending(path: "output")
+        )
+        let result = try #require(report.caseResults.first)
+        let oracle = try #require(result.oracleResult)
+        #expect(oracle.executionError == nil)
+        #expect(!report.passed)
+        #expect(report.summary.oracleAgreementPassedCaseCount == 0)
+        #expect(!oracle.agreementPassed)
+        #expect(oracle.readinessStatus == .blocked)
+        #expect(oracle.failureReasons.contains(blockPrimary ? "primary_verdict_unavailable" : "oracle_verdict_unavailable"))
+        #expect(result.oracleComparison?.agreementPassed == false)
+        #expect(result.oracleComparison?.passedMatched == false)
     }
 
     @Test func corpusRunnerFailsWhenOracleBackendDisagrees() async throws {
@@ -1411,7 +1455,13 @@ struct DefaultLVSEngineTests {
     }
 
     private struct ViolationStubLVSBackend: TestLVSCancellableBackend {
-        let backendID = "violation-stub"
+        let blocked: Bool
+        let backendID: String
+
+        init(blocked: Bool = false) {
+            self.blocked = blocked
+            backendID = blocked ? "blocked-stub" : "violation-stub"
+        }
 
         func run(_ request: LVSRequest) async throws -> LVSExecutionResult {
             try LVSExecutionResult.inProcess(
@@ -1420,8 +1470,11 @@ struct DefaultLVSEngineTests {
                     backendID: backendID,
                     toolName: "violation-stub-lvs",
                     executionStatus: .completed,
-                    verdict: .mismatch,
-                    readiness: .ready,
+                    verdict: blocked ? .blocked : .mismatch,
+                    readiness: blocked ? .blocked : .ready,
+                    blockingReasons: blocked ? [
+                        LVSBlockingReason(code: "external_verdict_missing", message: "Missing verdict.")
+                    ] : [],
                     logPath: "",
                     diagnostics: [
                         LVSDiagnostic(

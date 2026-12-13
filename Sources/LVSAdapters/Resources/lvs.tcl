@@ -4,6 +4,7 @@
 # emits normalized lines the parser understands:
 #
 #   LVS_RESULT status=match message="..."
+#   LVS_RESULT status=mismatch message="..."
 #   MISMATCH rule=LVS_MISMATCH message="..."
 #   ERROR rule=DRIVER message="..."
 
@@ -37,22 +38,28 @@ if {[catch {
     exit 1
 }
 
-set result "no final result in report"
+set results {}
 if {[file exists $env(LVS_OUT)]} {
     set fp [open $env(LVS_OUT) r]
     set data [read $fp]
     close $fp
     foreach line [split $data "\n"] {
-        if {[regexp {Final result:\s*(.+)} $line -> matched]} {
-            set result [string trim $matched]
+        if {[regexp {^\s*Final result:\s*(.*)$} $line -> matched]} {
+            lappend results [string trim $matched]
         }
     }
 }
 
-if {[is_match_result $result]} {
+set result [lindex $results 0]
+if {[llength $results] != 1} {
+    puts "ERROR rule=DRIVER message=\"Expected one final result in report\""
+} elseif {[is_match_result $result]} {
     puts "LVS_RESULT status=match message=\"[normalize_message $result]\""
-} else {
+} elseif {[regexp -nocase {^(circuits|netlists) do not match\.?$} $result]} {
     puts "MISMATCH rule=LVS_MISMATCH message=\"[normalize_message $result]\""
+    puts "LVS_RESULT status=mismatch message=\"[normalize_message $result]\""
+} else {
+    puts "ERROR rule=DRIVER message=\"Unrecognized result: [normalize_message $result]\""
 }
 puts "LVS_DONE"
 quit

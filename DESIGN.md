@@ -59,6 +59,16 @@ qualification still requires the existing independent-oracle and PDK gates.
 An independent-oracle case uses a different backend and a different complete
 implementation identity. Repeating the primary backend is a comparison retry,
 not independent evidence, even when its verdict agrees.
+
+The [standalone evidence contract](SPEC.md) governs these boundaries.
+The runtime supplies the extracted binding in the order defined by
+`LVSExecutionProvenance` and retains its producer. Netgen's driver normalizes
+only recognized final report lines. The parser distinguishes a diagnostic
+from a usable verdict. The runner compares the terminal tuples before
+applying the requested diagnostic comparison mode. A comparison failure
+retains both reports and the reason for excluding the observation.
+Historical summaries alone cannot establish the original terminal tuples.
+
 Native layout extraction consumes a versioned process-owned profile and its
 source deck. Profile schema, semantic completeness, identity, and deck digest
 must validate before geometry extraction begins; no process default is embedded

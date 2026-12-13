@@ -90,7 +90,13 @@ public struct DefaultLVSEngine: LVSExecuting {
         request: LVSRequest,
         directory: URL
     ) throws {
-        let request = try requestWithBoundInputArtifacts(request)
+        // Keep the original evidence on cancellation. Recapturing can fail in
+        // a cancelled task or record inputs changed after the attempt.
+        let request = if request.executionInputBindings.isEmpty {
+            try requestWithBoundInputArtifacts(request)
+        } else {
+            request
+        }
         let startedAt = Date()
         let failure = failureContract(for: error)
         let diagnostic = LVSDiagnostic(
@@ -255,7 +261,7 @@ public struct DefaultLVSEngine: LVSExecuting {
         )
         let comparisonInputBindings = executionInputBindings
             + [layoutNetlistExtraction?.netlist].compactMap { $0 }
-        let comparisonRequest = LVSRequest(
+        let comparisonInputs = LVSRequest(
             layoutNetlistURL: layoutNetlistURL,
             layoutGDSURL: request.layoutGDSURL,
             layoutFormat: request.layoutFormat,
@@ -274,6 +280,11 @@ public struct DefaultLVSEngine: LVSExecuting {
             options: request.options,
             executionInputBindings: comparisonInputBindings
         )
+        let comparisonRequest = if layoutNetlistExtraction != nil {
+            try requestWithBoundInputArtifacts(comparisonInputs)
+        } else {
+            comparisonInputs
+        }
         var result = try await runBackend(
             backend,
             request: comparisonRequest,
@@ -326,7 +337,8 @@ public struct DefaultLVSEngine: LVSExecuting {
     }
 
     private func requestWithBoundInputArtifacts(_ request: LVSRequest) throws -> LVSRequest {
-        guard request.executionInputBindings.isEmpty else {
+        let bindings = try LVSExecutionProvenance.captureInputBindings(for: request)
+        guard bindings != request.executionInputBindings else {
             return request
         }
         return LVSRequest(
@@ -346,7 +358,7 @@ public struct DefaultLVSEngine: LVSExecuting {
             workingDirectory: request.workingDirectory,
             backendSelection: request.backendSelection,
             options: request.options,
-            executionInputBindings: try LVSExecutionProvenance.captureInputBindings(for: request)
+            executionInputBindings: bindings
         )
     }
 

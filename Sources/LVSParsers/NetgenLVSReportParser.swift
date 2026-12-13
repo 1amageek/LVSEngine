@@ -12,26 +12,43 @@ public struct NetgenLVSReportParser: Sendable {
         success: Bool,
         provenance: LVSToolProvenance? = nil
     ) -> LVSResult {
-        var diagnostics = rawOutput
-            .split(whereSeparator: \.isNewline)
-            .compactMap { parseDiagnostic(line: String($0)) }
-        let completed = containsExactLine("LVS_DONE", in: rawOutput)
-        if completed {
-            if let resultDiagnostic = parseResultDiagnostic(rawOutput: rawOutput),
-               !diagnostics.contains(where: { $0.severity == .error }) {
-                diagnostics.append(resultDiagnostic)
-            } else if !hasLVSResult(rawOutput: rawOutput),
-                      !diagnostics.contains(where: { $0.severity == .error }) {
+        let lines = rawOutput.split(whereSeparator: \.isNewline)
+        var diagnostics = lines.compactMap { parseDiagnostic(line: String($0)) }
+        let markers = lines.compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed == "LVS_DONE" || trimmed.uppercased().hasPrefix("LVS_RESULT") else {
+                return nil
+            }
+            return trimmed
+        }
+        let completed = markers.contains("LVS_DONE")
+        let resultLine = markers.first ?? ""
+        let status = resultLine.wholeMatch(
+            of: #/(?i)LVS_RESULT[ \t]+status=(match|mismatch)(?:[ \t]+message="(?:[^"\\]|\\.)*")?/#
+        )?.1.lowercased()
+        let hasDriverError = diagnostics.contains { $0.rawLine.uppercased().hasPrefix("ERROR") }
+        let valid = markers.count == 2 && markers.last == "LVS_DONE"
+            && status != nil && !hasDriverError && (status == "mismatch" || diagnostics.isEmpty)
+        let missing = markers == ["LVS_DONE"]
+        if completed && diagnostics.isEmpty {
+            if !valid {
                 diagnostics.append(LVSDiagnostic(
                     severity: .error,
-                    message: "LVS completed without an LVS_RESULT line",
-                    ruleID: "LVS_RESULT_MISSING",
-                    rawLine: "LVS_DONE"
+                    message: missing ? "LVS completed without an LVS_RESULT line" : "Invalid Netgen verdict",
+                    ruleID: missing ? "LVS_RESULT_MISSING" : "LVS_RESULT_INVALID",
+                    rawLine: resultLine
+                ))
+            } else if status == "mismatch" {
+                let fields = keyValueFields(in: resultLine)
+                diagnostics.append(LVSDiagnostic(
+                    severity: .error,
+                    message: fields["message"] ?? strippedMessage(from: resultLine),
+                    ruleID: "LVS_RESULT",
+                    rawLine: resultLine
                 ))
             }
         }
 
-        let activeError = diagnostics.contains { $0.severity == .error && !$0.isWaived }
         let blockingReasons: [LVSBlockingReason]
         if !success {
             blockingReasons = [LVSBlockingReason(
@@ -43,10 +60,10 @@ public struct NetgenLVSReportParser: Sendable {
                 code: "external_report_incomplete",
                 message: "Netgen did not emit the required LVS_DONE marker."
             )]
-        } else if !hasLVSResult(rawOutput: rawOutput) {
+        } else if !valid {
             blockingReasons = [LVSBlockingReason(
-                code: "external_verdict_missing",
-                message: "Netgen completed without an LVS_RESULT verdict."
+                code: missing ? "external_verdict_missing" : "external_verdict_invalid",
+                message: "Netgen completed without a unique valid LVS_RESULT verdict."
             )]
         } else {
             blockingReasons = []
@@ -55,7 +72,7 @@ public struct NetgenLVSReportParser: Sendable {
             backendID: backendID,
             toolName: toolName,
             executionStatus: success && completed ? .completed : .failed,
-            verdict: blockingReasons.isEmpty ? (activeError ? .mismatch : .match) : .blocked,
+            verdict: blockingReasons.isEmpty ? (status == "mismatch" ? .mismatch : .match) : .blocked,
             readiness: blockingReasons.isEmpty ? .ready : .blocked,
             blockingReasons: blockingReasons,
             logPath: logPath,
@@ -89,29 +106,6 @@ public struct NetgenLVSReportParser: Sendable {
         }
 
         return nil
-    }
-
-    private func parseResultDiagnostic(rawOutput: String) -> LVSDiagnostic? {
-        for line in rawOutput.split(whereSeparator: \.isNewline) {
-            let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.uppercased().hasPrefix("LVS_RESULT") else { continue }
-            let fields = keyValueFields(in: trimmed)
-            let status = fields["status"]?.lowercased()
-            guard status != "match" else { return nil }
-            return LVSDiagnostic(
-                severity: .error,
-                message: fields["message"] ?? strippedMessage(from: trimmed),
-                ruleID: "LVS_RESULT",
-                rawLine: trimmed
-            )
-        }
-        return nil
-    }
-
-    private func hasLVSResult(rawOutput: String) -> Bool {
-        rawOutput
-            .split(whereSeparator: \.isNewline)
-            .contains { String($0).trimmingCharacters(in: .whitespacesAndNewlines).uppercased().hasPrefix("LVS_RESULT") }
     }
 
     private func keyValueFields(in line: String) -> [String: String] {
@@ -171,12 +165,6 @@ public struct NetgenLVSReportParser: Sendable {
 
     private func isFieldSeparator(_ character: Character) -> Bool {
         character == " " || character == "\t" || character == ","
-    }
-
-    private func containsExactLine(_ marker: String, in rawOutput: String) -> Bool {
-        rawOutput
-            .split(whereSeparator: \.isNewline)
-            .contains { String($0).trimmingCharacters(in: .whitespacesAndNewlines) == marker }
     }
 
     private func unescapedCharacter(_ character: Character) -> Character {

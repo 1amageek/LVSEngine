@@ -123,20 +123,21 @@ public struct LVSCorpusRunner: Sendable {
             let expectationMatched = executionResult.result.passed == corpusCase.expectedPassed
                 && actualRuleIDs == expectedRuleIDs
             let durationBudgetPassed = maxDurationSeconds.map { durationSeconds <= $0 } ?? true
-            let oracleResult = await runOracleIfNeeded(
+            let observation = await runOracleIfNeeded(
                 corpusCase: corpusCase,
                 oracleBackendID: options.oracleBackendIDOverride ?? corpusCase.oracleBackendID,
                 specDirectory: specDirectory,
                 caseDirectory: caseDirectory,
                 preparedInputs: preparedInputs,
-                primaryPassed: executionResult.result.passed,
-                primaryBackendID: executionResult.result.backendID,
+                primary: executionResult.result,
                 primaryImplementationIdentity: primaryProvenance?.implementationIdentity,
                 primaryActiveRuleIDs: actualRuleIDs,
                 primaryDiagnosticSummary: primaryDiagnosticSummary
             )
-            let oracleComparison = oracleResult.map {
+            let oracleResult = observation?.result
+            let oracleComparison = observation.map {
                 self.oracleComparison(
+                    passedMatched: $0.passedMatched,
                     primaryBackendID: executionResult.result.backendID,
                     primaryPassed: executionResult.result.passed,
                     primaryActiveRuleIDs: actualRuleIDs,
@@ -144,7 +145,7 @@ public struct LVSCorpusRunner: Sendable {
                     primaryDiagnosticSummary: primaryDiagnosticSummary,
                     primaryProvenance: primaryProvenance,
                     primaryDevicePolicyReport: executionResult.devicePolicyReport,
-                    oracleResult: $0
+                    oracleResult: $0.result
                 )
             }
             let oracleAgreementPassed = oracleResult?.agreementPassed ?? true
@@ -779,18 +780,22 @@ public struct LVSCorpusRunner: Sendable {
         )
     }
 
+    private func hasDefinitiveVerdict(_ result: LVSResult) -> Bool {
+        result.executionStatus == .completed && result.readiness == .ready
+            && result.blockingReasons.isEmpty && (result.passed || result.verdict == .mismatch)
+    }
+
     private func runOracleIfNeeded(
         corpusCase: LVSCorpusCase,
         oracleBackendID: String?,
         specDirectory: URL,
         caseDirectory: URL,
         preparedInputs: PreparedLVSCorpusInputs,
-        primaryPassed: Bool,
-        primaryBackendID: String,
+        primary: LVSResult,
         primaryImplementationIdentity: LVSImplementationIdentity?,
         primaryActiveRuleIDs: [String],
         primaryDiagnosticSummary: LVSDiagnosticSummary
-    ) async -> LVSCorpusOracleResult? {
+    ) async -> (result: LVSCorpusOracleResult, passedMatched: Bool)? {
         guard let oracleBackendID else {
             return nil
         }
@@ -836,13 +841,15 @@ public struct LVSCorpusRunner: Sendable {
         let oracleRuleIDs = activeErrorRuleIDs(in: executionResult.result.diagnostics)
         let oracleDiagnosticSummary = diagnosticSummary(executionResult.result.diagnostics)
         let oracleProvenance = provenance(for: executionResult)
+        let primaryBackendID = primary.backendID
+        let primaryPassed = primary.passed
         let distinctBackend = executionResult.result.backendID
             .caseInsensitiveCompare(primaryBackendID) != .orderedSame
         let independentImplementationIdentity = primaryImplementationIdentity.map { primaryIdentity in
             oracleProvenance?.implementationIdentity?.isIndependent(from: primaryIdentity) == true
         } ?? false
         let independentImplementation = distinctBackend && independentImplementationIdentity
-        let readinessDiagnostics: [String]
+        var readinessDiagnostics: [String] = []
         if !distinctBackend {
             readinessDiagnostics = [
                 "The oracle backend is the same backend used by the primary comparison."
@@ -851,10 +858,17 @@ public struct LVSCorpusRunner: Sendable {
             readinessDiagnostics = [
                 "The oracle implementation identity is missing or is not independent from the primary implementation."
             ]
-        } else {
-            readinessDiagnostics = []
         }
-        let passedMatched = executionResult.result.passed == primaryPassed
+        var verdictFailures: [String] = []
+        if !hasDefinitiveVerdict(primary) {
+            verdictFailures.append("primary_verdict_unavailable")
+            readinessDiagnostics.append("The primary comparison did not establish a definitive verdict.")
+        }
+        if !hasDefinitiveVerdict(executionResult.result) {
+            verdictFailures.append("oracle_verdict_unavailable")
+            readinessDiagnostics.append("The oracle did not establish a definitive verdict.")
+        }
+        let passedMatched = verdictFailures.isEmpty && executionResult.result.verdict == primary.verdict
         let ruleIDsMatched = oracleRuleIDs == primaryActiveRuleIDs
         let diagnosticSummaryMatched = oracleDiagnosticSummary == primaryDiagnosticSummary
         let enforcedRuleIDsMatched = corpusCase.oracleComparisonMode == .verdict
@@ -885,10 +899,10 @@ public struct LVSCorpusRunner: Sendable {
                 oracleActiveRuleIDs: oracleRuleIDs,
                 primaryDiagnosticSummary: primaryDiagnosticSummary,
                 oracleDiagnosticSummary: oracleDiagnosticSummary,
-                oracleFailureReasons: ["oracle_agreement_mismatch"]
+                oracleFailureReasons: ["oracle_agreement_mismatch"] + verdictFailures
             )
         )
-        return LVSCorpusOracleResult(
+        let result = LVSCorpusOracleResult(
             backendID: executionResult.result.backendID,
             passed: executionResult.result.passed,
             activeErrorRuleIDs: oracleRuleIDs,
@@ -896,7 +910,7 @@ public struct LVSCorpusRunner: Sendable {
             diagnosticSummary: oracleDiagnosticSummary,
             durationSeconds: durationSeconds,
             agreementPassed: comparison.agreementPassed,
-            readinessStatus: independentImplementation ? .ready : .blocked,
+            readinessStatus: independentImplementation && verdictFailures.isEmpty ? .ready : .blocked,
             readinessDiagnostics: readinessDiagnostics,
             failureReasons: comparison.mismatchReasons,
             executionError: nil,
@@ -906,15 +920,16 @@ public struct LVSCorpusRunner: Sendable {
             devicePolicyReport: executionResult.devicePolicyReport,
             provenance: oracleProvenance
         )
+        return (result, passedMatched)
     }
 
     private func failedOracleResult(
         backendID: String,
         durationSeconds: Double,
         error: any Error
-    ) -> LVSCorpusOracleResult {
+    ) -> (result: LVSCorpusOracleResult, passedMatched: Bool) {
         let message = executionErrorMessage(error)
-        return LVSCorpusOracleResult(
+        let result = LVSCorpusOracleResult(
             backendID: backendID,
             passed: false,
             activeErrorRuleIDs: [],
@@ -929,6 +944,7 @@ public struct LVSCorpusRunner: Sendable {
             manifestPath: nil,
             extractedLayoutNetlistPath: nil
         )
+        return (result, false)
     }
 
     private func provenance(for executionResult: LVSExecutionResult) -> LVSCorpusCaseProvenance? {
@@ -1038,6 +1054,7 @@ public struct LVSCorpusRunner: Sendable {
     }
 
     private func oracleComparison(
+        passedMatched: Bool,
         primaryBackendID: String,
         primaryPassed: Bool,
         primaryActiveRuleIDs: [String],
@@ -1074,7 +1091,7 @@ public struct LVSCorpusRunner: Sendable {
         return LVSCorpusOracleComparison(
             primaryBackendID: primaryBackendID,
             oracleBackendID: oracleResult.backendID,
-            passedMatched: primaryPassed == oracleResult.passed,
+            passedMatched: passedMatched,
             activeErrorRuleIDsMatched: primaryActiveRuleIDs == oracleResult.activeErrorRuleIDs,
             diagnosticSummaryMatched: primaryDiagnosticSummary == oracleResult.diagnosticSummary,
             primaryPassed: primaryPassed,
