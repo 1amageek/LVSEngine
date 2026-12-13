@@ -55,7 +55,7 @@ if {[llength $results] != 1} {
     puts "ERROR rule=DRIVER message=\"Expected one final result in report\""
 } elseif {[is_match_result $result]} {
     puts "LVS_RESULT status=match message=\"[normalize_message $result]\""
-} elseif {[regexp -nocase {^(circuits|netlists) do not match\.?$} $result]} {
+} elseif {[regexp -nocase {^((circuits|netlists) do not match|top level cell failed pin matching)\.?$} $result]} {
     puts "MISMATCH rule=LVS_MISMATCH message=\"[normalize_message $result]\""
     puts "LVS_RESULT status=mismatch message=\"[normalize_message $result]\""
 } else {

@@ -6,6 +6,55 @@ import LVSCore
 
 @Suite("Netgen LVS adapter")
 struct NetgenLVSAdapterTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "Final result: Top level cell failed pin matching.",
+        "Final result: Top level cell failed pin matching",
+        "Top level cell failed pin matching.",
+        "Final result: Top level cell failed pin matching. Comparison aborted.",
+        "Final result: Top level cell failed pin matching.\nFinal result: Circuits match uniquely.",
+    ])
+    func bundledDriverPinVerdict(report: String) async throws {
+        let directory = try makeTemporaryDirectory()
+        let driver = try #require(NetgenLVSAdapter.bundledDriverScriptURL)
+        let executable = try makeExecutableScript(
+            in: directory, name: "netgen-report",
+            body: """
+            #!/usr/bin/env tclsh
+            proc lvs {layout schematic setup output} { file copy -- $setup $output }
+            proc quit {} { exit 0 }
+            source [lindex $argv 2]
+            """
+        )
+        let fixture = directory.appending(path: "report.txt")
+        try report.write(to: fixture, atomically: true, encoding: .utf8)
+        let netlist = directory.appending(path: "top.spice")
+        try ".subckt top a b\n.ends top\n".write(to: netlist, atomically: true, encoding: .utf8)
+        let adapter = NetgenLVSAdapter(toolchain: NetgenLVSToolchain(
+            toolVersion: "report-replay", netgenExecutableURL: executable, setupFileURL: fixture,
+            pdkRoot: directory.path(percentEncoded: false), driverScriptURL: driver
+        ))
+        let request = LVSRequest(
+            layoutNetlistURL: netlist, schematicNetlistURL: netlist, topCell: "top",
+            workingDirectory: directory, options: LVSOptions(timeoutSeconds: 10)
+        )
+        let execution = try await adapter.run(request)
+        let result = execution.result
+        #expect(!result.passed)
+        #expect(result.executionStatus == .completed)
+        if report == "Final result: Top level cell failed pin matching." ||
+            report == "Final result: Top level cell failed pin matching" {
+            #expect(result.verdict == .mismatch)
+            #expect(result.readiness == .ready)
+            #expect(result.blockingReasons.isEmpty)
+            #expect(result.diagnostics.map(\.ruleID) == ["LVS_MISMATCH"])
+        } else {
+            #expect(result.verdict == .blocked)
+            #expect(result.readiness == .blocked)
+            #expect(!result.blockingReasons.isEmpty)
+        }
+        try FileManager.default.removeItem(at: directory)
+    }
+
     @Test func additionalEnvironmentCannotOverrideReservedKeys() async throws {
         let adapter = NetgenLVSAdapter(toolchain: NetgenLVSToolchain(
             toolVersion: "test-netgen-1.0",
