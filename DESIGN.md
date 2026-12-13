@@ -141,5 +141,5 @@ Native adoption verifies explicit model aliases, source-port connectivity and ty
 policy refusal through existing APIs and the actual CLI. Published artifact bytes
 remain verified; original matching, source and corpus proofs retain their scope.
 Exact pins, source hashes and consuming results belong to the
-[compatibility evidence](../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-lvs/completion.json).
+[compatibility evidence](../../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-lvs/completion.json).
 This is macOS CPU compatibility, not process, Metal or release qualification.
