@@ -30,7 +30,7 @@ struct LVSArtifactContractTests {
         }
     }
 
-    @Test func resultV2EncodingHasOneAuthoritativeContractAndRejectsV1() throws {
+    @Test func resultEncodingHasOneAuthoritativeContractAndRejectsV1() throws {
         let result = LVSResult(
             backendID: "contract-test",
             toolName: "contract-test",

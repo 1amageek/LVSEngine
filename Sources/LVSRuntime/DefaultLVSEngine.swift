@@ -104,7 +104,6 @@ public struct DefaultLVSEngine: LVSExecuting {
             message: error.localizedDescription,
             ruleID: failure.reason.code,
             category: "executionReadiness",
-            suggestedFix: "Inspect the retained request, execution provenance, and blocking reason before resuming.",
             rawLine: error.localizedDescription,
             waiverDisposition: .nonWaivable
         )

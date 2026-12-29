@@ -31,7 +31,6 @@ extension LVSCLIOptionsTests {
         componentSignature: "mos|nmos|out,in,vss,vss|",
         layoutCount: 1,
         schematicCount: 0,
-        suggestedFix: "Compare extracted and schematic devices.",
         rawLine: "signature=mos|nmos layout=1 schematic=0"
     )
     let output = LVSCLIOutput(result: try LVSExecutionResult.inProcess(
@@ -73,7 +72,6 @@ extension LVSCLIOptionsTests {
         ruleID: "LVS_COMPONENT_MISMATCH",
         category: "componentCountMismatch",
         componentSignature: "mos|nmos|out,in,vss,vss|",
-        suggestedFix: "Compare extracted and schematic devices.",
         waiverID: " ",
         waiverReason: "Known fixture mismatch",
         rawLine: "signature=mos|nmos layout=1 schematic=0"
@@ -84,7 +82,6 @@ extension LVSCLIOptionsTests {
         ruleID: "LVS_PARAMETER_MISMATCH",
         category: "parameterMismatch",
         componentSignature: "mos|pmos|out,in,vdd,vdd|",
-        suggestedFix: "Check model parameters.",
         waiverID: "waive-without-reason",
         waiverReason: nil,
         rawLine: "parameter=w"

@@ -169,6 +169,12 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             )
         }
 
+        let matchBudget = LVSMatchBudget(
+            maximumSearchStates: request.options.effectiveMaximumSearchStates,
+            maximumDurationSeconds: request.options.timeoutSeconds,
+            maximumSearchDepth: request.options.effectiveMaximumSearchDepth,
+            maximumWorkingSetBytes: request.options.effectiveMaximumWorkingSetBytes
+        )
         let graphMatch: LVSGraphMatchResult?
         if extractionIR.isReady {
             let schematicNetlist = try NativeSPICENetlistParser().parse(
@@ -197,12 +203,7 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
             graphMatch = try LVSGraphMatcher().match(
                 layout: layoutGraph,
                 schematic: schematicGraph,
-                budget: LVSMatchBudget(
-                    maximumSearchStates: request.options.effectiveMaximumSearchStates,
-                    maximumDurationSeconds: request.options.timeoutSeconds,
-                    maximumSearchDepth: request.options.effectiveMaximumSearchDepth,
-                    maximumWorkingSetBytes: request.options.effectiveMaximumWorkingSetBytes
-                )
+                budget: matchBudget
             )
         } else {
             graphMatch = nil
@@ -221,7 +222,6 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                         url: request.schematicNetlistURL,
                         expectedTopCell: request.topCell
                     ).ports.sorted(),
-                    suggestedFix: "Align the extracted layout top-port set with the schematic interface.",
                     rawLine: "reasons=port_set_mismatch",
                     waiverDisposition: .nonWaivable
                 ))
@@ -231,7 +231,6 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                     message: "Extracted and schematic device parameters differ.",
                     ruleID: "LVS_PARAMETER_MISMATCH",
                     category: "parameterMismatch",
-                    suggestedFix: "Inspect mapped devices and source-linked extracted parameters.",
                     rawLine: "reasons=device_parameter_mismatch"
                 ))
             } else if graphMatch?.reasonCodes.contains("device_semantics_mismatch") == true {
@@ -240,7 +239,6 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                     message: "Extracted and schematic device kinds or models differ.",
                     ruleID: "LVS_DEVICE_SEMANTICS_MISMATCH",
                     category: "deviceSemanticsMismatch",
-                    suggestedFix: "Inspect device recognition rules, model equivalence, and correspondence.",
                     rawLine: "reasons=device_semantics_mismatch"
                 ))
             } else {
@@ -249,18 +247,16 @@ public struct LayoutGDSLVSBackend: LVSCancellableBackend {
                     message: "Canonical layout and schematic graphs are not isomorphic.",
                     ruleID: "LVS_GRAPH_MISMATCH",
                     category: "graphMismatch",
-                    suggestedFix: "Inspect the retained correspondence and graph mismatch reasons.",
                     rawLine: "reasons=\(graphMatch?.reasonCodes.joined(separator: ",") ?? "unknown")"
                 ))
             }
-        } else if graphMatch?.status == .blocked {
+        } else if let graphMatch, graphMatch.status == .blocked {
             diagnostics.append(LVSDiagnostic(
                 severity: .error,
                 message: "Canonical graph matching exceeded its bounded execution budget.",
                 ruleID: "LVS_GRAPH_MATCH_BLOCKED",
                 category: "matcherReadiness",
-                suggestedFix: "Inspect graph ambiguity before changing the bounded search budget.",
-                rawLine: "reasons=\(graphMatch?.reasonCodes.joined(separator: ",") ?? "unknown")",
+                rawLine: graphMatch.blockedEvidence(appliedBudget: matchBudget),
                 waiverDisposition: .nonWaivable
             ))
         }

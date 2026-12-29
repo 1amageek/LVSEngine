@@ -108,7 +108,7 @@ public struct LVSRunSummaryBuilder: Sendable {
 }
 
 public struct LVSRunSummaryReport: Sendable, Codable, Hashable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public let schemaVersion: Int
     public let reportURL: URL?
@@ -215,7 +215,6 @@ public struct LVSMismatchBucketSummary: Sendable, Codable, Hashable {
     public let schematicCount: Int?
     public let layoutPorts: [String]
     public let schematicPorts: [String]
-    public let suggestedFixes: [String]
 
     public init(
         ruleID: String?,
@@ -229,8 +228,7 @@ public struct LVSMismatchBucketSummary: Sendable, Codable, Hashable {
         layoutCount: Int?,
         schematicCount: Int?,
         layoutPorts: [String],
-        schematicPorts: [String],
-        suggestedFixes: [String]
+        schematicPorts: [String]
     ) {
         self.ruleID = ruleID
         self.category = category
@@ -244,7 +242,6 @@ public struct LVSMismatchBucketSummary: Sendable, Codable, Hashable {
         self.schematicCount = schematicCount
         self.layoutPorts = layoutPorts
         self.schematicPorts = schematicPorts
-        self.suggestedFixes = suggestedFixes
     }
 
     fileprivate var sortKey: String {
@@ -276,7 +273,6 @@ private struct LVSMismatchBucketAccumulator {
     var schematicCount: Int?
     var layoutPorts: Set<String> = []
     var schematicPorts: Set<String> = []
-    var suggestedFixes: Set<String> = []
 
     mutating func add(_ diagnostic: LVSDiagnostic) {
         if diagnostic.isWaived {
@@ -292,9 +288,6 @@ private struct LVSMismatchBucketAccumulator {
         }
         layoutPorts.formUnion(diagnostic.layoutPorts ?? [])
         schematicPorts.formUnion(diagnostic.schematicPorts ?? [])
-        if let suggestedFix = diagnostic.suggestedFix {
-            suggestedFixes.insert(suggestedFix)
-        }
     }
 
     var summary: LVSMismatchBucketSummary {
@@ -310,8 +303,7 @@ private struct LVSMismatchBucketAccumulator {
             layoutCount: layoutCount,
             schematicCount: schematicCount,
             layoutPorts: layoutPorts.sorted(),
-            schematicPorts: schematicPorts.sorted(),
-            suggestedFixes: suggestedFixes.sorted()
+            schematicPorts: schematicPorts.sorted()
         )
     }
 }

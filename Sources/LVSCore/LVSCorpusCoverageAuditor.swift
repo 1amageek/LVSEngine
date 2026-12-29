@@ -24,8 +24,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 missingAssertions: [],
                 observedCaseCount: 0,
                 requiredCaseCount: 1,
-                reason: policy.validationErrors.joined(separator: " "),
-                suggestedActions: ["repair_lvs_corpus_coverage_policy"]
+                reason: policy.validationErrors.joined(separator: " ")
             ))
         }
         let freshness = reportFreshness(
@@ -44,8 +43,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 missingAssertions: [],
                 observedCaseCount: report.matchedCaseCount,
                 requiredCaseCount: report.caseCount,
-                reason: "The corpus assessment did not pass.",
-                suggestedActions: ["inspect_lvs_corpus_failures", "fix_or_mark_blocked_lvs_oracle_cases"]
+                reason: "The corpus assessment did not pass."
             ))
         }
         if policy.requireOracleAgreement, report.summary.oracleCaseCount == 0 {
@@ -55,8 +53,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 missingAssertions: [],
                 observedCaseCount: 0,
                 requiredCaseCount: max(1, report.caseCount),
-                reason: "No oracle comparison cases are present.",
-                suggestedActions: ["run_lvs_corpus_with_netgen_oracle"]
+                reason: "No oracle comparison cases are present."
             ))
         } else if policy.requireOracleAgreement,
                   report.summary.oracleAgreementPassedCaseCount < report.summary.oracleCaseCount {
@@ -66,8 +63,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 missingAssertions: [],
                 observedCaseCount: report.summary.oracleAgreementPassedCaseCount,
                 requiredCaseCount: report.summary.oracleCaseCount,
-                reason: "One or more oracle comparison cases disagree or are blocked.",
-                suggestedActions: ["inspect_lvs_oracle_comparison", "classify_lvs_oracle_disagreement"]
+                reason: "One or more oracle comparison cases disagree or are blocked."
             ))
         }
         if report.caseCount < policy.minimumCaseCount {
@@ -77,21 +73,11 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 missingAssertions: [],
                 observedCaseCount: report.caseCount,
                 requiredCaseCount: policy.minimumCaseCount,
-                reason: "The corpus has fewer cases than the policy requires.",
-                suggestedActions: ["add_lvs_oracle_corpus_cases"]
+                reason: "The corpus has fewer cases than the policy requires."
             ))
         }
 
         let missingRequirementIDs = Set(missingRequirements.map(\.requirementID))
-        let suggestedActions = missingRequirements.flatMap { requirement in
-            requirement.suggestedActions.map { action in
-                LVSCorpusCoverageAudit.SuggestedAction(
-                    actionID: action,
-                    requirementID: requirement.requirementID,
-                    reason: requirement.reason
-                )
-            }
-        }
         let status: LVSCorpusCoverageAuditStatus = missingRequirements.isEmpty ? .satisfied : .incomplete
         let coveredRequiredAssertions = requiredAssertions.intersection(observedAssertions)
         let requiredRequirementCount = policy.requirements.count
@@ -122,8 +108,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 reportAgeSeconds: freshness.ageSeconds
             ),
             observedAssertions: observedAssertions.sorted(),
-            missingRequirements: missingRequirements,
-            suggestedActions: uniqueSuggestedActions(suggestedActions)
+            missingRequirements: missingRequirements
         )
     }
 
@@ -153,24 +138,9 @@ public struct LVSCorpusCoverageAuditor: Sendable {
                 requiredCaseCount: requirement.minimumCaseCount,
                 reason: missingAssertions.isEmpty
                     ? "The required observed assertions exist, but too few cases contain this requirement coverage."
-                    : "Required observed assertions are missing from the corpus report.",
-                suggestedActions: requirement.suggestedActions
+                    : "Required observed assertions are missing from the corpus report."
             )
         }
-    }
-
-    private func uniqueSuggestedActions(
-        _ actions: [LVSCorpusCoverageAudit.SuggestedAction]
-    ) -> [LVSCorpusCoverageAudit.SuggestedAction] {
-        var seen: Set<String> = []
-        var result: [LVSCorpusCoverageAudit.SuggestedAction] = []
-        for action in actions.sorted(by: { $0.actionID < $1.actionID }) {
-            let key = "\(action.actionID):\(action.requirementID)"
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            result.append(action)
-        }
-        return result
     }
 
     private func defaultAuditID(reportPath: String?, policyID: String) -> String {
@@ -263,8 +233,7 @@ public struct LVSCorpusCoverageAuditor: Sendable {
             missingAssertions: [],
             observedCaseCount: observedAgeSeconds.map(boundedNonnegativeInt) ?? 0,
             requiredCaseCount: boundedNonnegativeInt(requiredAgeSeconds),
-            reason: reason,
-            suggestedActions: ["rerun_lvs_corpus_and_retain_report"]
+            reason: reason
         )
     }
 

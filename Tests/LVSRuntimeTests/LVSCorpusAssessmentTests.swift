@@ -216,14 +216,14 @@ struct LVSCorpusAssessmentTests {
         let data = try JSONEncoder().encode(report)
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
 
-        #expect(object["schemaVersion"] as? Int == 4)
+        #expect(object["schemaVersion"] as? Int == 5)
         #expect(object["assessment"] is [String: Any])
         #expect(object["qualification"] == nil)
         #expect(object["implementationScopeCaseID"] as? String == result.caseID)
         #expect(object["qualificationScopeCaseID"] == nil)
 
         var legacyVersionObject = object
-        legacyVersionObject["schemaVersion"] = 3
+        legacyVersionObject["schemaVersion"] = 4
         let legacyVersionData = try JSONSerialization.data(withJSONObject: legacyVersionObject)
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(LVSCorpusReport.self, from: legacyVersionData)

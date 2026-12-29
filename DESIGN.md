@@ -13,7 +13,7 @@ flowchart TD
     Extract --> Match["Hierarchical graph match"]
     Match --> Domain["LVSResult + correspondence"]
     Domain --> Persist["LVS artifact manifest"]
-    Domain --> Flow["Flow coordinator / Agent"]
+    Domain --> Flow["Caller"]
 ```
 
 ## Foundation integration
@@ -60,7 +60,8 @@ An independent-oracle case uses a different backend and a different complete
 implementation identity. Repeating the primary backend is a comparison retry,
 not independent evidence, even when its verdict agrees.
 
-The [standalone evidence contract](SPEC.md) governs these boundaries.
+The [standalone evidence contract](SPEC.md) governs these boundaries, including
+the [tool and agent responsibility](SPEC.md#tool-and-agent-responsibility).
 The runtime supplies the extracted binding in the order defined by
 `LVSExecutionProvenance` and retains its producer. Netgen's driver normalizes
 only recognized final report lines. The parser distinguishes a diagnostic

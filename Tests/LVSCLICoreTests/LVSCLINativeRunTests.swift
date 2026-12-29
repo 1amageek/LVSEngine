@@ -384,7 +384,7 @@ extension LVSCLIOptionsTests {
     #expect(report.waiverReport?.waivedDiagnosticCount == 1)
   }
 
-  @Test func waiverReviewerBuildsHumanReviewReport() throws {
+  @Test func waiverReviewerReportsMatchState() throws {
     let diagnostics = [
       LVSDiagnostic(
         severity: .error,
@@ -392,7 +392,6 @@ extension LVSCLIOptionsTests {
         ruleID: "LVS_COMPONENT_MISMATCH",
         category: "componentCountMismatch",
         componentSignature: "mos|nmos|out,in,vss,vss|",
-        suggestedFix: "Compare extracted and schematic devices.",
         rawLine: "signature=mos|nmos layout=1 schematic=0"
       ),
       LVSDiagnostic(
@@ -401,7 +400,6 @@ extension LVSCLIOptionsTests {
         ruleID: "LVS_PARAMETER_MISMATCH",
         category: "parameterMismatch",
         componentSignature: "mos|pmos|out,in,vdd,vdd|",
-        suggestedFix: "Check model parameters.",
         rawLine: "parameter=w"
       ),
     ]
@@ -431,17 +429,17 @@ extension LVSCLIOptionsTests {
       waiverFile: waiverFile
     )
 
-    #expect(report.status == .blocked)
+    #expect(report.status == .unmatched)
     #expect(report.diagnosticCount == 2)
     #expect(report.activeErrorCount == 2)
     #expect(report.matchedDiagnosticCount == 1)
     #expect(report.unmatchedDiagnosticCount == 1)
     #expect(report.matches.first?.waiverID == "waive-known-nmos")
-    #expect(report.matches.first?.reviewState == "requires-human-approval")
+    #expect(report.matches.first?.waiverReason == "Known NMOS fixture mismatch")
     #expect(report.unmatchedDiagnostics.first?.ruleID == "LVS_PARAMETER_MISMATCH")
     #expect(report.unusedWaiverIDs == ["unused-waiver"])
     #expect(report.applicationReport.waivedDiagnosticCount == 1)
-    #expect(report.suggestedActions.contains("inspect-unmatched-lvs-diagnostics"))
+    #expect(report.unmatchedDiagnostics.first?.diagnosticMessage == "Parameter value differs")
     #expect(reviewedDiagnostics[0].waiverID == "waive-known-nmos")
     #expect(reviewedDiagnostics[1].waiverID == nil)
 
@@ -642,12 +640,12 @@ extension LVSCLIOptionsTests {
       LVSWaiverReviewReport.self,
       from: Data(contentsOf: reviewURL)
     )
-    #expect(report.status == .reviewRequired)
+    #expect(report.status == .fullyMatched)
     #expect(report.sourceReportPath == reportURL.path(percentEncoded: false))
     #expect(report.waiverPolicyPath == waiverURL.path(percentEncoded: false))
     #expect(report.matchedDiagnosticCount == 1)
     #expect(report.unmatchedDiagnosticCount == 0)
-    #expect(report.suggestedActions.contains("human-review-waiver-candidates"))
+    #expect(report.matches.map(\.waiverID) == ["waive-known-nmos"])
   }
 
 }

@@ -571,7 +571,7 @@ struct NativeLVSBackendTests {
         #expect(diagnostic.category == "modelMismatch")
         #expect(diagnostic.componentSignature?.hasPrefix("device:") == true)
         #expect(diagnostic.rawLine.contains("reason=device_semantics_mismatch"))
-        #expect(diagnostic.suggestedFix != nil)
+        #expect(diagnostic.message == "Canonical LVS graph device kinds or models differ.")
     }
 
     @Test func portMismatchFails() async throws {
@@ -600,7 +600,7 @@ struct NativeLVSBackendTests {
         #expect(diagnostic.category == "portMismatch")
         #expect(diagnostic.layoutPorts == ["in", "out", "vdd", "vss"])
         #expect(diagnostic.schematicPorts == ["in", "out", "vss", "vdd"])
-        #expect(diagnostic.suggestedFix != nil)
+        #expect(diagnostic.rawLine.contains("layout=in,out,vdd,vss schematic=in,out,vss,vdd"))
     }
 
     @Test func symmetricDeviceTerminalsMatch() async throws {
@@ -2542,6 +2542,7 @@ struct NativeLVSBackendTests {
         #expect(policyResult.result.verdict == .blocked)
         #expect(policyResult.result.readiness == .blocked)
         #expect(policyResult.result.blockingReasons.map(\.code) == ["device_policy_partial"])
+        #expect(try ProposalKeyScanner.proposalKeys(in: policyResult.result).isEmpty)
         let report = try #require(policyResult.devicePolicyReport)
         #expect(report.status == .partial)
         #expect(report.knownDeviceCount == 4)

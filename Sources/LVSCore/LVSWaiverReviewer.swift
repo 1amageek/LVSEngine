@@ -1,5 +1,6 @@
 import Foundation
 
+/// Matches active LVS errors against a caller-supplied waiver file.
 public struct LVSWaiverReviewer: Sendable {
     public init() {}
 
@@ -37,8 +38,7 @@ public struct LVSWaiverReviewer: Sendable {
                     ruleID: diagnostic.ruleID,
                     category: diagnostic.category,
                     componentSignature: diagnostic.componentSignature,
-                    diagnosticMessage: diagnostic.message,
-                    suggestedFix: diagnostic.suggestedFix
+                    diagnosticMessage: diagnostic.message
                 ))
                 continue
             }
@@ -48,8 +48,7 @@ public struct LVSWaiverReviewer: Sendable {
                     ruleID: diagnostic.ruleID,
                     category: diagnostic.category,
                     componentSignature: diagnostic.componentSignature,
-                    diagnosticMessage: diagnostic.message,
-                    suggestedFix: diagnostic.suggestedFix
+                    diagnosticMessage: diagnostic.message
                 ))
                 continue
             }
@@ -88,8 +87,7 @@ public struct LVSWaiverReviewer: Sendable {
             unusedWaiverIDs: unusedWaiverIDs,
             matches: matchedWaivers,
             unmatchedDiagnostics: unmatchedDiagnostics,
-            applicationReport: applicationReport,
-            suggestedActions: suggestedActions(matches: matchedWaivers, unmatchedDiagnostics: unmatchedDiagnostics)
+            applicationReport: applicationReport
         )
     }
 
@@ -186,24 +184,11 @@ public struct LVSWaiverReviewer: Sendable {
         unmatchedCount: Int
     ) -> LVSWaiverReviewReport.Status {
         if unmatchedCount > 0 {
-            return .blocked
+            return .unmatched
         }
         if activeErrorCount > 0 {
-            return .reviewRequired
+            return .fullyMatched
         }
-        return .noAction
-    }
-
-    private func suggestedActions(
-        matches: [LVSWaiverReviewReport.Match],
-        unmatchedDiagnostics: [LVSWaiverReviewReport.UnmatchedDiagnostic]
-    ) -> [String] {
-        if !unmatchedDiagnostics.isEmpty {
-            return ["inspect-unmatched-lvs-diagnostics", "author-waiver-policy", "rerun-lvs-waiver-review"]
-        }
-        if !matches.isEmpty {
-            return ["human-review-waiver-candidates", "approve-or-reject-waivers", "rerun-lvs-with-approved-waivers"]
-        }
-        return ["continue-signoff"]
+        return .noActiveErrors
     }
 }

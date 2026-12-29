@@ -1,5 +1,5 @@
 public struct LVSCorpusReport: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 5
 
     public let schemaVersion: Int
     public let generatedAt: String?

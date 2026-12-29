@@ -27,8 +27,6 @@ struct LVSCLICommandExecutor: Sendable {
       return try auditCorpusCoverage()
     case .observationsFromCorpusReport:
       return try observationsFromCorpusReport()
-    case .repairHintsFromReport:
-      return try repairHintsFromReport()
     case .reviewWaiversFromReport:
       return try reviewWaiversFromReport()
     case .assessCorpusReport:
@@ -198,7 +196,6 @@ struct LVSCLICommandExecutor: Sendable {
       print("status=packet-produced")
       print("packet_id=\(packet.packetID)")
       print("diagnostics=\(packet.diagnostics.count)")
-      print("decision_hints=\(packet.decisionHints.count)")
       if let outputURL = options.outputURL {
         print("packet=\(outputURL.path(percentEncoded: false))")
       }
@@ -267,21 +264,6 @@ struct LVSCLICommandExecutor: Sendable {
     return 0
   }
 
-  private func repairHintsFromReport() throws -> Int32 {
-    let options = try LVSRepairHintsCLIOptions(arguments: arguments)
-    let report = try LVSRepairHintBuilder().build(reportURL: options.reportURL)
-    if options.emitJSON {
-      try LVSCLI.emitJSON(report)
-    } else {
-      print("status=\(report.status)")
-      print("report=\(options.reportURL.path(percentEncoded: false))")
-      print("active_diagnostics=\(report.activeDiagnosticCount)")
-      print("hints=\(report.hintCount)")
-      print("unsupported_diagnostics=\(report.unsupportedDiagnostics.count)")
-    }
-    return 0
-  }
-
   private func reviewWaiversFromReport() throws -> Int32 {
     let options = try LVSWaiverReviewCLIOptions(arguments: arguments)
     let lvsReport = try decoded(LVSExecutionResult.self, from: options.reportURL).value
@@ -306,7 +288,7 @@ struct LVSCLICommandExecutor: Sendable {
         print("report=\(outputURL.path(percentEncoded: false))")
       }
     }
-    return review.status == .blocked ? 2 : 0
+    return review.status == .unmatched ? 2 : 0
   }
 
   private func assessCorpusReport() throws -> Int32 {
@@ -381,7 +363,6 @@ private enum LVSCLICommandMode: Sendable {
   case evidencePacketFromCorpusReport
   case auditCorpusCoverage
   case observationsFromCorpusReport
-  case repairHintsFromReport
   case reviewWaiversFromReport
   case assessCorpusReport
   case corpus
@@ -408,8 +389,6 @@ private enum LVSCLICommandMode: Sendable {
       self = .auditCorpusCoverage
     } else if arguments.contains("--observations-from-corpus-report") {
       self = .observationsFromCorpusReport
-    } else if arguments.contains("--repair-hints-from-report") {
-      self = .repairHintsFromReport
     } else if arguments.contains("--review-waivers-from-report") {
       self = .reviewWaiversFromReport
     } else if arguments.contains("--assess-corpus-report") {

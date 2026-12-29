@@ -147,15 +147,16 @@ public struct NativeLVSBackend: LVSCancellableBackend {
             maximumObjectCount: request.options.effectiveMaximumGraphObjectCount,
             sharedGlobalNetNames: sharedGlobalNetNames
         )
+        let matchBudget = LVSMatchBudget(
+            maximumSearchStates: request.options.effectiveMaximumSearchStates,
+            maximumDurationSeconds: request.options.timeoutSeconds,
+            maximumSearchDepth: request.options.effectiveMaximumSearchDepth,
+            maximumWorkingSetBytes: request.options.effectiveMaximumWorkingSetBytes
+        )
         let graphResult = try LVSGraphMatcher().match(
             layout: layoutGraph,
             schematic: schematicGraph,
-            budget: LVSMatchBudget(
-                maximumSearchStates: request.options.effectiveMaximumSearchStates,
-                maximumDurationSeconds: request.options.timeoutSeconds,
-                maximumSearchDepth: request.options.effectiveMaximumSearchDepth,
-                maximumWorkingSetBytes: request.options.effectiveMaximumWorkingSetBytes
-            )
+            budget: matchBudget
         )
         correspondence = graphResult.correspondence
         switch graphResult.status {
@@ -175,8 +176,7 @@ public struct NativeLVSBackend: LVSCancellableBackend {
                     message: "Canonical graph matching was blocked by its execution budget.",
                     ruleID: "LVS_GRAPH_MATCH_BLOCKED",
                     category: "matcherReadiness",
-                    suggestedFix: "Inspect graph ambiguity and ratify a larger bounded search budget if justified.",
-                    rawLine: "reasons=\(graphResult.reasonCodes.joined(separator: ",")) states=\(graphResult.exploredSearchStates)",
+                    rawLine: graphResult.blockedEvidence(appliedBudget: matchBudget),
                     waiverDisposition: .nonWaivable
                 )]
         }
@@ -271,7 +271,6 @@ public struct NativeLVSBackend: LVSCancellableBackend {
                 ruleID: metadata.ruleID,
                 category: metadata.category,
                 componentSignature: result.correspondence.unmatchedLayoutObjectIDs.first?.rawValue,
-                suggestedFix: "Inspect the retained canonical correspondence and source-object references.",
                 rawLine: [
                     "reason=\(reason)",
                     "layoutObjectIDs=\(layoutObjectIDs)",
@@ -347,7 +346,6 @@ public struct NativeLVSBackend: LVSCancellableBackend {
                 category: "portMismatch",
                 layoutPorts: layoutPorts,
                 schematicPorts: schematicPorts,
-                suggestedFix: "Align the extracted layout top ports with the schematic top ports.",
                 rawLine: [
                     "layout=\(layout.ports.joined(separator: ","))",
                     "schematic=\(schematic.ports.joined(separator: ","))",

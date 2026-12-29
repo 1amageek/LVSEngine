@@ -19,7 +19,7 @@ The previous native implementations inferred pass from process completion and ac
 
 ## Current contract
 
-Result v2 is the only decodable result contract. Literal-signature and direct-comparator paths have been removed after graph-local policy transformations and consumer migration.
+Result v3 is the only decodable result contract. It keeps the v2 state model and removes the suggested fix from diagnostics, as required by the [tool and agent boundary](../../SPEC.md#tool-and-agent-responsibility). Literal-signature and direct-comparator paths have been removed after graph-local policy transformations and consumer migration.
 
 ## Removal gate
 

@@ -1,7 +1,7 @@
 import Foundation
 
 public struct LVSEvidencePacket: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public let schemaVersion: Int
     public let packetID: String
@@ -17,7 +17,6 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
     public let metrics: [LVSEvidenceMetric]
     public let diagnostics: [LVSEvidenceDiagnostic]
     public let confidence: LVSEvidenceConfidence
-    public let decisionHints: [LVSEvidenceDecisionHint]
     public let observedAssertions: [String]
     public let relatedEvidenceIDs: [String]
 
@@ -36,7 +35,6 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
         metrics: [LVSEvidenceMetric] = [],
         diagnostics: [LVSEvidenceDiagnostic] = [],
         confidence: LVSEvidenceConfidence,
-        decisionHints: [LVSEvidenceDecisionHint] = [],
         observedAssertions: [String] = [],
         relatedEvidenceIDs: [String] = []
     ) {
@@ -54,7 +52,6 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
         self.metrics = metrics
         self.diagnostics = diagnostics
         self.confidence = confidence
-        self.decisionHints = decisionHints
         self.observedAssertions = Array(Set(observedAssertions.filter { !$0.isEmpty })).sorted()
         self.relatedEvidenceIDs = Array(Set(relatedEvidenceIDs.filter { !$0.isEmpty })).sorted()
     }
@@ -66,7 +63,6 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
         appendArtifactIssues(&issues)
         appendMetricIssues(&issues)
         appendDiagnosticIssues(&issues)
-        appendDecisionHintIssues(&issues)
         appendConfidenceIssues(&issues)
         return issues
     }
@@ -76,8 +72,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_implementation_scope_incomplete",
                 fieldPath: "implementationScope",
-                message: "LVS evidence implementation scope must include implementation, build, algorithm, process, and deck identity.",
-                suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_implementation_identity"]
+                message: "LVS evidence implementation scope must include implementation, build, algorithm, process, and deck identity."
             ))
         }
         if let oracleScopes,
@@ -85,24 +80,21 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_oracle_scope_incomplete",
                 fieldPath: "oracleScopes",
-                message: "Every LVS oracle scope must include implementation, build, algorithm, process, and deck identity.",
-                suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_oracle_identity"]
+                message: "Every LVS oracle scope must include implementation, build, algorithm, process, and deck identity."
             ))
         }
         if confidence.level == .high, implementationScope == nil {
             issues.append(.issue(
                 code: "lvs_evidence_high_confidence_scope_missing",
                 fieldPath: "implementationScope",
-                message: "High-confidence LVS evidence requires a complete implementation scope.",
-                suggestedActions: ["regenerate_lvs_evidence_packet", "retain_lvs_implementation_identity"]
+                message: "High-confidence LVS evidence requires a complete implementation scope."
             ))
         }
         if confidence.level == .high, oracleScopes?.isEmpty != false {
             issues.append(.issue(
                 code: "lvs_evidence_high_confidence_oracle_scope_missing",
                 fieldPath: "oracleScopes",
-                message: "High-confidence LVS evidence requires at least one independent oracle scope.",
-                suggestedActions: ["run_lvs_corpus_with_independent_oracle", "regenerate_lvs_evidence_packet"]
+                message: "High-confidence LVS evidence requires at least one independent oracle scope."
             ))
         }
     }
@@ -112,8 +104,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_schema_version_unsupported",
                 fieldPath: "schemaVersion",
-                message: "LVS evidence packet schemaVersion \(schemaVersion) is not supported.",
-                suggestedActions: ["regenerate_lvs_evidence_packet"]
+                message: "LVS evidence packet schemaVersion \(schemaVersion) is not supported."
             ))
         }
         appendNonEmptyIssue(&issues, value: packetID, fieldPath: "packetID")
@@ -137,8 +128,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
                     issues.append(.issue(
                         code: "lvs_evidence_duplicate_artifact_id",
                         fieldPath: "\(prefix).artifactID",
-                        message: "LVS evidence artifact ID \(ref.artifactID) is duplicated.",
-                        suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_artifact_ids"]
+                        message: "LVS evidence artifact ID \(ref.artifactID) is duplicated."
                     ))
                 }
                 appendPathIssues(&issues, path: ref.path, fieldPath: "\(prefix).path")
@@ -146,8 +136,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
                     issues.append(.issue(
                         code: "lvs_evidence_invalid_sha256",
                         fieldPath: "\(prefix).sha256",
-                        message: "LVS evidence artifact \(ref.artifactID) has an invalid SHA-256 digest.",
-                        suggestedActions: ["recompute_lvs_evidence_artifact_hash", "regenerate_lvs_evidence_packet"]
+                        message: "LVS evidence artifact \(ref.artifactID) has an invalid SHA-256 digest."
                     ))
                 }
             }
@@ -184,24 +173,21 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
                 issues.append(.issue(
                     code: "lvs_evidence_duplicate_metric_id",
                     fieldPath: "\(prefix).metricID",
-                    message: "LVS evidence metric ID \(metric.metricID) is duplicated.",
-                    suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_metric_ids"]
+                    message: "LVS evidence metric ID \(metric.metricID) is duplicated."
                 ))
             }
             if let value = metric.value, !value.isFinite {
                 issues.append(.issue(
                     code: "lvs_evidence_non_finite_metric_value",
                     fieldPath: "\(prefix).value",
-                    message: "LVS evidence metric \(metric.metricID) has a non-finite value.",
-                    suggestedActions: ["inspect_lvs_corpus_metrics", "regenerate_lvs_evidence_packet"]
+                    message: "LVS evidence metric \(metric.metricID) has a non-finite value."
                 ))
             }
             if let count = metric.count, count < 0 {
                 issues.append(.issue(
                     code: "lvs_evidence_negative_metric_count",
                     fieldPath: "\(prefix).count",
-                    message: "LVS evidence metric \(metric.metricID) has a negative count.",
-                    suggestedActions: ["inspect_lvs_corpus_metrics", "regenerate_lvs_evidence_packet"]
+                    message: "LVS evidence metric \(metric.metricID) has a negative count."
                 ))
             }
         }
@@ -218,34 +204,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
                 issues.append(.issue(
                     code: "lvs_evidence_duplicate_diagnostic_id",
                     fieldPath: "\(prefix).diagnosticID",
-                    message: "LVS evidence diagnostic ID \(diagnostic.diagnosticID) is duplicated.",
-                    suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_diagnostic_ids"]
-                ))
-            }
-        }
-    }
-
-    private func appendDecisionHintIssues(_ issues: inout [LVSEvidenceIntegrityIssue]) {
-        var seenHintIDs: Set<String> = []
-        let knownDiagnosticIDs = Set(diagnostics.map(\.diagnosticID).filter { !$0.isEmpty })
-        for (index, hint) in decisionHints.enumerated() {
-            let prefix = "decisionHints[\(index)]"
-            appendNonEmptyIssue(&issues, value: hint.hintID, fieldPath: "\(prefix).hintID")
-            appendNonEmptyIssue(&issues, value: hint.summary, fieldPath: "\(prefix).summary")
-            if !hint.hintID.isEmpty, !seenHintIDs.insert(hint.hintID).inserted {
-                issues.append(.issue(
-                    code: "lvs_evidence_duplicate_decision_hint_id",
-                    fieldPath: "\(prefix).hintID",
-                    message: "LVS evidence decision hint ID \(hint.hintID) is duplicated.",
-                    suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_decision_hint_ids"]
-                ))
-            }
-            for diagnosticID in hint.diagnosticIDs where !knownDiagnosticIDs.contains(diagnosticID) {
-                issues.append(.issue(
-                    code: "lvs_evidence_dangling_diagnostic_reference",
-                    fieldPath: "\(prefix).diagnosticIDs",
-                    message: "LVS evidence decision hint \(hint.hintID) references unknown diagnostic ID \(diagnosticID).",
-                    suggestedActions: ["inspect_lvs_evidence_decision_hints", "regenerate_lvs_evidence_packet"]
+                    message: "LVS evidence diagnostic ID \(diagnostic.diagnosticID) is duplicated."
                 ))
             }
         }
@@ -257,16 +216,14 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_negative_confidence_evidence_count",
                 fieldPath: "confidence.evidenceCount",
-                message: "LVS evidence confidence evidenceCount cannot be negative.",
-                suggestedActions: ["inspect_lvs_evidence_confidence", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence confidence evidenceCount cannot be negative."
             ))
         }
         if confidence.limitationCount < 0 {
             issues.append(.issue(
                 code: "lvs_evidence_negative_confidence_limitation_count",
                 fieldPath: "confidence.limitationCount",
-                message: "LVS evidence confidence limitationCount cannot be negative.",
-                suggestedActions: ["inspect_lvs_evidence_confidence", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence confidence limitationCount cannot be negative."
             ))
         }
     }
@@ -280,8 +237,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_required_field_empty",
                 fieldPath: fieldPath,
-                message: "LVS evidence field \(fieldPath) must not be empty.",
-                suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_required_fields"]
+                message: "LVS evidence field \(fieldPath) must not be empty."
             ))
         }
     }
@@ -298,24 +254,21 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_artifact_path_has_whitespace",
                 fieldPath: fieldPath,
-                message: "LVS evidence artifact path \(path) contains leading or trailing whitespace.",
-                suggestedActions: ["normalize_lvs_evidence_artifact_path", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence artifact path \(path) contains leading or trailing whitespace."
             ))
         }
         if path.contains("://") {
             issues.append(.issue(
                 code: "lvs_evidence_artifact_path_has_url_scheme",
                 fieldPath: fieldPath,
-                message: "LVS evidence artifact path \(path) contains a URL scheme.",
-                suggestedActions: ["use_local_lvs_evidence_artifact_path", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence artifact path \(path) contains a URL scheme."
             ))
         }
         if path.hasPrefix("~") {
             issues.append(.issue(
                 code: "lvs_evidence_artifact_path_has_home_shortcut",
                 fieldPath: fieldPath,
-                message: "LVS evidence artifact path \(path) starts with a home-directory shortcut.",
-                suggestedActions: ["expand_lvs_evidence_artifact_path", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence artifact path \(path) starts with a home-directory shortcut."
             ))
         }
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -323,8 +276,7 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
             issues.append(.issue(
                 code: "lvs_evidence_artifact_path_has_relative_component",
                 fieldPath: fieldPath,
-                message: "LVS evidence artifact path \(path) contains current-directory or parent-directory components.",
-                suggestedActions: ["normalize_lvs_evidence_artifact_path", "regenerate_lvs_evidence_packet"]
+                message: "LVS evidence artifact path \(path) contains current-directory or parent-directory components."
             ))
         }
     }
@@ -340,15 +292,13 @@ public struct LVSEvidencePacket: Sendable, Hashable, Codable {
                 issues.append(.issue(
                     code: "lvs_evidence_empty_artifact_reference",
                     fieldPath: fieldPath,
-                    message: "LVS evidence artifact reference in \(fieldPath) must not be empty.",
-                    suggestedActions: ["regenerate_lvs_evidence_packet", "inspect_lvs_evidence_artifact_references"]
+                    message: "LVS evidence artifact reference in \(fieldPath) must not be empty."
                 ))
             } else if !knownArtifactIDs.contains(artifactID) {
                 issues.append(.issue(
                     code: "lvs_evidence_dangling_artifact_reference",
                     fieldPath: fieldPath,
-                    message: "LVS evidence references unknown artifact ID \(artifactID).",
-                    suggestedActions: ["inspect_lvs_evidence_artifact_references", "regenerate_lvs_evidence_packet"]
+                    message: "LVS evidence references unknown artifact ID \(artifactID)."
                 ))
             }
         }
@@ -364,31 +314,26 @@ public struct LVSEvidenceIntegrityIssue: Sendable, Hashable, Codable {
     public let code: String
     public let fieldPath: String
     public let message: String
-    public let suggestedActions: [String]
 
     public init(
         code: String,
         fieldPath: String,
-        message: String,
-        suggestedActions: [String] = []
+        message: String
     ) {
         self.code = code
         self.fieldPath = fieldPath
         self.message = message
-        self.suggestedActions = suggestedActions
     }
 
     public static func issue(
         code: String,
         fieldPath: String,
-        message: String,
-        suggestedActions: [String]
+        message: String
     ) -> LVSEvidenceIntegrityIssue {
         LVSEvidenceIntegrityIssue(
             code: code,
             fieldPath: fieldPath,
-            message: message,
-            suggestedActions: suggestedActions
+            message: message
         )
     }
 }
@@ -460,20 +405,17 @@ public struct LVSEvidenceReadiness: Sendable, Hashable, Codable {
     public let status: LVSEvidenceReadinessStatus
     public let reason: String
     public let artifactIDs: [String]
-    public let suggestedActions: [String]
 
     public init(
         component: String,
         status: LVSEvidenceReadinessStatus,
         reason: String,
-        artifactIDs: [String] = [],
-        suggestedActions: [String] = []
+        artifactIDs: [String] = []
     ) {
         self.component = component
         self.status = status
         self.reason = reason
         self.artifactIDs = Array(Set(artifactIDs.filter { !$0.isEmpty })).sorted()
-        self.suggestedActions = suggestedActions.filter { !$0.isEmpty }
     }
 }
 
@@ -552,7 +494,6 @@ public struct LVSEvidenceDiagnostic: Sendable, Hashable, Codable {
     public let layoutPorts: [String]
     public let schematicPorts: [String]
     public let artifactIDs: [String]
-    public let suggestedActions: [String]
 
     public init(
         diagnosticID: String,
@@ -569,8 +510,7 @@ public struct LVSEvidenceDiagnostic: Sendable, Hashable, Codable {
         schematicValue: String? = nil,
         layoutPorts: [String] = [],
         schematicPorts: [String] = [],
-        artifactIDs: [String] = [],
-        suggestedActions: [String] = []
+        artifactIDs: [String] = []
     ) {
         self.diagnosticID = diagnosticID
         self.severity = severity
@@ -587,7 +527,6 @@ public struct LVSEvidenceDiagnostic: Sendable, Hashable, Codable {
         self.layoutPorts = layoutPorts.filter { !$0.isEmpty }
         self.schematicPorts = schematicPorts.filter { !$0.isEmpty }
         self.artifactIDs = Array(Set(artifactIDs.filter { !$0.isEmpty })).sorted()
-        self.suggestedActions = suggestedActions.filter { !$0.isEmpty }
     }
 }
 
@@ -613,33 +552,5 @@ public struct LVSEvidenceConfidence: Sendable, Hashable, Codable {
         self.reason = reason
         self.evidenceCount = evidenceCount
         self.limitationCount = limitationCount
-    }
-}
-
-public enum LVSEvidenceDecisionPriority: String, Sendable, Hashable, Codable {
-    case high
-    case medium
-    case low
-}
-
-public struct LVSEvidenceDecisionHint: Sendable, Hashable, Codable {
-    public let hintID: String
-    public let priority: LVSEvidenceDecisionPriority
-    public let summary: String
-    public let diagnosticIDs: [String]
-    public let suggestedActions: [String]
-
-    public init(
-        hintID: String,
-        priority: LVSEvidenceDecisionPriority,
-        summary: String,
-        diagnosticIDs: [String] = [],
-        suggestedActions: [String] = []
-    ) {
-        self.hintID = hintID
-        self.priority = priority
-        self.summary = summary
-        self.diagnosticIDs = Array(Set(diagnosticIDs.filter { !$0.isEmpty })).sorted()
-        self.suggestedActions = suggestedActions.filter { !$0.isEmpty }
     }
 }

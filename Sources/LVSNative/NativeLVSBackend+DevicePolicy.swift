@@ -1303,7 +1303,6 @@ extension NativeLVSBackend {
                 message: "LVS device policy application is \(report.status.rawValue); equivalence is not established.",
                 ruleID: "LVS_DEVICE_POLICY_\(report.status.rawValue.uppercased())",
                 category: "devicePolicyReadiness",
-                suggestedFix: "Resolve every ignored or unsupported policy rule before relying on native LVS.",
                 rawLine: "policy=\(report.policyPath) status=\(report.status.rawValue)",
                 waiverDisposition: .nonWaivable
             ))
@@ -1314,7 +1313,6 @@ extension NativeLVSBackend {
                 message: "Applied \(report.appliedRuleCount) LVS device policy rule(s).",
                 ruleID: "LVS_DEVICE_POLICY_APPLIED",
                 category: "devicePolicy",
-                suggestedFix: nil,
                 rawLine: "policy=\(report.policyPath) applied=\(report.appliedRuleCount)"
             ))
         }
@@ -1324,7 +1322,6 @@ extension NativeLVSBackend {
                 message: "Ignored \(report.ignoredRuleCount) LVS device policy rule(s) that native LVS does not consume yet.",
                 ruleID: "LVS_DEVICE_POLICY_IGNORED",
                 category: "devicePolicy",
-                suggestedFix: "Inspect lvs-device-policy-application-report before relying on foundry policy parity.",
                 rawLine: "policy=\(report.policyPath) ignored=\(report.ignoredRuleCount)"
             ))
             for (reasonCode, count) in report.ignoredRuleCountsByReason.sorted(by: { $0.key < $1.key }) {
@@ -1336,7 +1333,6 @@ extension NativeLVSBackend {
                         reasonCode: reasonCode
                     ),
                     category: "devicePolicy",
-                    suggestedFix: "Review ignoredRules where reasonCode=\(reasonCode) in lvs-device-policy-application-report.",
                     rawLine: "policy=\(report.policyPath) ignoredReason=\(reasonCode) count=\(count)"
                 ))
             }
@@ -1347,7 +1343,6 @@ extension NativeLVSBackend {
                 message: "Retained \(report.unobservedRuleCount) LVS device policy rule(s) whose selectors matched no observed model in this run.",
                 ruleID: "LVS_DEVICE_POLICY_UNOBSERVED",
                 category: "devicePolicy",
-                suggestedFix: "Use unobservedRules in lvs-device-policy-application-report as policy coverage material, not as an LVS mismatch.",
                 rawLine: "policy=\(report.policyPath) unobserved=\(report.unobservedRuleCount)"
             ))
             let unobservedRuleCountsByReason = count(report.unobservedRules.map(\.reasonCode))
@@ -1360,7 +1355,6 @@ extension NativeLVSBackend {
                         reasonCode: reasonCode
                     ),
                     category: "devicePolicy",
-                    suggestedFix: "Review unobservedRules where reasonCode=\(reasonCode) and targetModels are retained in lvs-device-policy-application-report.",
                     rawLine: "policy=\(report.policyPath) unobservedReason=\(reasonCode) count=\(count)"
                 ))
             }
@@ -1371,7 +1365,6 @@ extension NativeLVSBackend {
                 message: "No imported foundry device models were observed in the compared netlists.",
                 ruleID: "LVS_DEVICE_POLICY_NO_OBSERVED_DEVICES",
                 category: "devicePolicy",
-                suggestedFix: "Verify that extracted layout and schematic model names match the device policy seed.",
                 rawLine: "policy=\(report.policyPath) knownDevices=\(report.knownDeviceCount)"
             ))
         }

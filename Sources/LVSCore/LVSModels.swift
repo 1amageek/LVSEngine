@@ -147,7 +147,7 @@ public struct LVSRequest: Sendable, Hashable, Codable {
 }
 
 public struct LVSResult: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public let schemaVersion: Int
     public let backendID: String
@@ -270,7 +270,6 @@ public struct LVSDiagnostic: Sendable, Hashable, Codable {
     public let schematicValue: String?
     public let layoutPorts: [String]?
     public let schematicPorts: [String]?
-    public let suggestedFix: String?
     public let waiverID: String?
     public let waiverReason: String?
     public let rawLine: String
@@ -293,7 +292,6 @@ public struct LVSDiagnostic: Sendable, Hashable, Codable {
         schematicValue: String? = nil,
         layoutPorts: [String]? = nil,
         schematicPorts: [String]? = nil,
-        suggestedFix: String? = nil,
         waiverID: String? = nil,
         waiverReason: String? = nil,
         rawLine: String,
@@ -315,7 +313,6 @@ public struct LVSDiagnostic: Sendable, Hashable, Codable {
         self.schematicValue = schematicValue
         self.layoutPorts = layoutPorts
         self.schematicPorts = schematicPorts
-        self.suggestedFix = suggestedFix
         self.waiverID = waiverID
         self.waiverReason = waiverReason
         self.rawLine = rawLine
@@ -358,7 +355,6 @@ public struct LVSDiagnostic: Sendable, Hashable, Codable {
             schematicValue: schematicValue,
             layoutPorts: layoutPorts,
             schematicPorts: schematicPorts,
-            suggestedFix: suggestedFix,
             waiverID: waiver.id,
             waiverReason: waiver.reason,
             rawLine: rawLine,

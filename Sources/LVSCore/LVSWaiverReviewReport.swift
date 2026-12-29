@@ -1,8 +1,18 @@
+/// The deterministic match between active LVS errors and a supplied waiver file.
+///
+/// The report records no approval and does not change the source result.
 public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
+    /// The schema version that this package writes.
+    public static let currentSchemaVersion = 2
+
+    /// How the supplied waivers cover the active errors.
     public enum Status: String, Sendable, Hashable, Codable {
-        case noAction
-        case reviewRequired
-        case blocked
+        /// The report has no active error.
+        case noActiveErrors
+        /// Every active error matches a supplied waiver.
+        case fullyMatched
+        /// At least one active error matches no supplied waiver.
+        case unmatched
     }
 
     public let schemaVersion: Int
@@ -17,10 +27,9 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
     public let matches: [Match]
     public let unmatchedDiagnostics: [UnmatchedDiagnostic]
     public let applicationReport: LVSWaiverApplicationReport
-    public let suggestedActions: [String]
 
     public init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = LVSWaiverReviewReport.currentSchemaVersion,
         status: Status,
         sourceReportPath: String? = nil,
         waiverPolicyPath: String? = nil,
@@ -31,8 +40,7 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
         unusedWaiverIDs: [String],
         matches: [Match],
         unmatchedDiagnostics: [UnmatchedDiagnostic],
-        applicationReport: LVSWaiverApplicationReport,
-        suggestedActions: [String]
+        applicationReport: LVSWaiverApplicationReport
     ) {
         self.schemaVersion = schemaVersion
         self.status = status
@@ -46,7 +54,6 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
         self.matches = matches
         self.unmatchedDiagnostics = unmatchedDiagnostics
         self.applicationReport = applicationReport
-        self.suggestedActions = suggestedActions
     }
 
     public struct Match: Sendable, Hashable, Codable {
@@ -57,7 +64,6 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
         public let componentSignature: String?
         public let diagnosticMessage: String
         public let waiverReason: String
-        public let reviewState: String
 
         public init(
             diagnosticIndex: Int,
@@ -66,8 +72,7 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
             category: String?,
             componentSignature: String?,
             diagnosticMessage: String,
-            waiverReason: String,
-            reviewState: String = "requires-human-approval"
+            waiverReason: String
         ) {
             self.diagnosticIndex = diagnosticIndex
             self.waiverID = waiverID
@@ -76,7 +81,6 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
             self.componentSignature = componentSignature
             self.diagnosticMessage = diagnosticMessage
             self.waiverReason = waiverReason
-            self.reviewState = reviewState
         }
     }
 
@@ -86,22 +90,19 @@ public struct LVSWaiverReviewReport: Sendable, Hashable, Codable {
         public let category: String?
         public let componentSignature: String?
         public let diagnosticMessage: String
-        public let suggestedFix: String?
 
         public init(
             diagnosticIndex: Int,
             ruleID: String?,
             category: String?,
             componentSignature: String?,
-            diagnosticMessage: String,
-            suggestedFix: String?
+            diagnosticMessage: String
         ) {
             self.diagnosticIndex = diagnosticIndex
             self.ruleID = ruleID
             self.category = category
             self.componentSignature = componentSignature
             self.diagnosticMessage = diagnosticMessage
-            self.suggestedFix = suggestedFix
         }
     }
 }

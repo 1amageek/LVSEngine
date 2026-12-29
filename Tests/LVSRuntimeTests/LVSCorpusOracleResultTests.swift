@@ -51,7 +51,8 @@ struct LVSCorpusOracleResultTests {
             "lvs_oracle_active_rule_ids_normalized",
             "lvs_oracle_diagnostic_summary_normalized",
         ])
-        #expect(result.integrityDiagnostics.allSatisfy { !$0.suggestedActions.isEmpty })
+        #expect(result.integrityDiagnostics.first?.observed != result.integrityDiagnostics.first?.canonical)
+        #expect(result.integrityDiagnostics.first?.canonical == ["LVS_MODEL_MISMATCH"])
     }
 
     @Test func decoderNormalizesInconsistentArtifactWithDiagnostics() throws {
@@ -96,7 +97,8 @@ struct LVSCorpusOracleResultTests {
         #expect(result.diagnosticSummary.errorCount == 1)
         #expect(result.integrityDiagnostics.contains {
             $0.code == "lvs_oracle_diagnostic_summary_normalized"
-                && $0.suggestedActions.contains("compare_oracle_summary_with_diagnostics")
+                && $0.observed.contains("errorCount=0")
+                && $0.canonical.contains("errorCount=1")
         })
     }
 

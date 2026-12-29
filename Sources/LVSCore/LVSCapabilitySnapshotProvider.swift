@@ -16,15 +16,15 @@ public struct LVSCapabilitySnapshotProvider: Sendable {
             actionDomain: LVSActionDomainExporter().snapshot(),
             agentContracts: [
                 "CLI emits structured JSON for single-run, waiver-review, corpus, corpus observations, coverage-audit, evidence-packet, foundry-deck semantic inventory, Netgen device seed import with compact seedSummary, Netgen device import audit, action-domain, and capability queries.",
-                "API exposes typed request/result, mismatch diagnostics, waiver-review report, summary, manifest, corpus, coverage-audit, corpus observation export, evidence-packet, action-domain, repair-hint, and capability models.",
-                "Retained corpus reports can be converted into Agent decision material through LVSCorpusEvidencePacketBuilder and lvsengine --evidence-packet-from-corpus-report, including readiness, extracted layout netlist references, metrics, diagnostics, observed assertions, and decision hints.",
-                "Retained corpus reports can be audited through LVSCorpusCoverageAuditor and lvsengine --audit-corpus-coverage to expose missing Netgen oracle coverage dimensions without prescribing a fixed repair flow.",
+                "API exposes typed request/result, mismatch diagnostics, waiver-review report, summary, manifest, corpus, coverage-audit, corpus observation export, evidence-packet, action-domain, and capability models.",
+                "Retained corpus reports can be converted into an evidence packet through LVSCorpusEvidencePacketBuilder and lvsengine --evidence-packet-from-corpus-report, including readiness, extracted layout netlist references, metrics, diagnostics, and observed assertions.",
+                "Retained corpus reports can be audited through LVSCorpusCoverageAuditor and lvsengine --audit-corpus-coverage to expose missing Netgen oracle coverage dimensions.",
                 "Foundry deck semantic inspection is exposed through lvsengine --foundry-deck-semantics and the signoff-foundry-deck-semantics artifact contract.",
                 "Netgen LVS device and pin-policy declarations can be imported into an auditable seed through NetgenLVSDeviceDeckImporter and lvsengine --import-netgen-devices --netgen-setup <path>, with concrete $dev foreach expansion, lvs-device-policy-seed, lvs-foundry-device-import-report artifacts, compact seedSummary stdout, and lvs-device-import-audit verification through lvsengine --audit-netgen-device-import; installed foundry PDK import is exposed through lvsengine --import-foundry-netgen-devices through signoff profile discovery and semantic readiness.",
                 "Native LVS can consume lvs-device-policy-seed through LVSRequest.devicePolicyURL or lvsengine --device-policy, applying concrete Netgen permute, equate-pins, property-delete, property-tolerance, property-parallel, property-series, conservative blackbox, and runtime $cell selector rules resolved against defined compared subcircuit models while emitting lvs-device-policy-application-report evidence.",
                 "Native-gds routes extracted layout SPICE through the same policy-aware comparison path for equate-pins, property-blackbox, explicit model-blackbox boundary, runtime $cell blackbox boundary, mixed blackbox-plus-extracted-device top cells, property-delete, property-tolerance, property-parallel, and property-series evidence from standard mask inputs.",
                 "Native-gds requires a versioned process-owned layout extraction profile plus its source deck and validates schema, semantic completeness, profile identity, and deck digest before geometry extraction.",
-                "Diagnostics distinguish port, model, parameter, component-count, and extraction failures; actionable port, policy, parameter, and multiplicity diagnostics can be exported as typed repair hints.",
+                "Diagnostics distinguish port, model, parameter, component-count, and extraction failures.",
                 "Corpus reports are immutable evidence and can be reassessed without rerunning the engine.",
             ]
         )
@@ -34,7 +34,7 @@ public struct LVSCapabilitySnapshotProvider: Sendable {
         LVSCapabilitySnapshot.TrustEvidenceContract(
             evidenceArtifactID: "lvs-corpus-observation-export",
             evaluator: "ToolQualification evidence policy",
-            backendSelectionPolicy: "Select only a backend whose fresh evidence matches the requested process profile and extraction-deck digest.",
+            backendSelectionPolicy: "A backend is eligible only when its fresh evidence matches the requested process profile and extraction-deck digest.",
             requiredIdentityFields: [
                 "implementationID",
                 "binaryDigest",
@@ -145,25 +145,19 @@ public struct LVSCapabilitySnapshotProvider: Sendable {
                 artifactID: "lvs-summary",
                 format: "json",
                 producer: "LVSPersistence.LVSRunSummaryBuilder",
-                consumer: ["Agent planning", "Human review", "Xcircuite planning/problem generator"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "lvs-repair-hints",
-                format: "json",
-                producer: "LVSCore.LVSRepairHintBuilder",
-                consumer: ["Agent planning", "Human review", "Xcircuite planning/problem generator"]
+                consumer: ["Agent", "Human review"]
             ),
             LVSCapabilitySnapshot.ArtifactContract(
                 artifactID: "lvs-waiver-report",
                 format: "json",
                 producer: "LVSCore.LVSWaiverReviewer",
-                consumer: ["Agent planning", "Human approval gate", "Xcircuite review bundle"]
+                consumer: ["Agent", "Xcircuite review bundle"]
             ),
             LVSCapabilitySnapshot.ArtifactContract(
                 artifactID: "lvs-evidence-packet",
                 format: "json",
                 producer: "LVSCore.LVSCorpusEvidencePacketBuilder",
-                consumer: ["Agent planning", "Human review", "CI", "DesignFlowKernel"]
+                consumer: ["Agent", "Human review", "CI", "DesignFlowKernel"]
             ),
             LVSCapabilitySnapshot.ArtifactContract(
                 artifactID: "lvs-corpus-coverage-audit",
@@ -199,7 +193,7 @@ public struct LVSCapabilitySnapshotProvider: Sendable {
                 artifactID: "lvs-device-policy-seed",
                 format: "json",
                 producer: "LVSCore.NetgenLVSDeviceDeckImporter",
-                consumer: ["Agent planning", "native LVS extraction policy work", "Human review"]
+                consumer: ["Agent", "native LVS extraction policy work", "Human review"]
             ),
             LVSCapabilitySnapshot.ArtifactContract(
                 artifactID: "lvs-foundry-device-import-report",
@@ -218,36 +212,6 @@ public struct LVSCapabilitySnapshotProvider: Sendable {
                 format: "json",
                 producer: "LVSNative.NativeLVSBackend",
                 consumer: ["Agent gap analysis", "Xcircuite trust gate", "CI", "Human review"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "model-equivalence-policy",
-                format: "json",
-                producer: "Xcircuite.CandidatePlanExecutor",
-                consumer: ["Agent planning", "Native LVS", "Human approval gate"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "terminal-equivalence-policy",
-                format: "json",
-                producer: "Xcircuite.CandidatePlanExecutor",
-                consumer: ["Agent planning", "Native LVS", "Human approval gate"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "policy-artifact",
-                format: "json",
-                producer: "Xcircuite.CandidatePlanExecutor",
-                consumer: ["Agent planning", "Native LVS", "Human review"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "design-diff",
-                format: "json",
-                producer: "Xcircuite.CandidatePlanExecutor",
-                consumer: ["Agent planning", "Human review", "Xcircuite review bundle"]
-            ),
-            LVSCapabilitySnapshot.ArtifactContract(
-                artifactID: "planning-problem",
-                format: "json",
-                producer: "Xcircuite.DiagnosticPlanningProblemBuilder",
-                consumer: ["Agent planner", "Human review", "Xcircuite planning/problem generator"]
             ),
         ]
     }

@@ -224,7 +224,6 @@ extension LVSCLIOptionsTests {
     #expect(netgen.requiresExternalTool)
 
     #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-summary" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-repair-hints" })
     #expect(snapshot.artifacts.contains { $0.artifactID == "extracted-layout-netlist" })
     #expect(snapshot.artifacts.contains { $0.artifactID == "signoff-foundry-deck-semantics" })
     #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-device-policy-seed" })
@@ -234,19 +233,8 @@ extension LVSCLIOptionsTests {
     #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-corpus-coverage-audit" })
     #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-corpus-report" })
     #expect(snapshot.artifacts.contains { $0.artifactID == "lvs-corpus-observation-export" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "model-equivalence-policy" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "terminal-equivalence-policy" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "policy-artifact" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "design-diff" })
-    #expect(snapshot.artifacts.contains { $0.artifactID == "planning-problem" })
-    #expect(snapshot.artifacts.first {
-      $0.artifactID == "model-equivalence-policy"
-    }?.producer == "Xcircuite.CandidatePlanExecutor")
-    #expect(snapshot.artifacts.first {
-      $0.artifactID == "planning-problem"
-    }?.producer == "Xcircuite.DiagnosticPlanningProblemBuilder")
+    #expect(snapshot.artifacts.allSatisfy { !$0.producer.hasPrefix("Xcircuite") })
     #expect(snapshot.agentContracts.contains { $0.contains("typed request/result") })
-    #expect(snapshot.agentContracts.contains { $0.contains("repair-hint") })
     #expect(snapshot.agentContracts.contains { $0.contains("--audit-corpus-coverage") })
     #expect(snapshot.agentContracts.contains { $0.contains("--foundry-deck-semantics") })
     #expect(snapshot.agentContracts.contains { $0.contains("--import-netgen-devices") })

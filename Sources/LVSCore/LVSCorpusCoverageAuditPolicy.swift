@@ -1,7 +1,7 @@
 import Foundation
 
 public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public let schemaVersion: Int
     public let policyID: String
@@ -37,44 +37,37 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
                 Requirement(
                     requirementID: "independent-oracle",
                     title: "Independent oracle agreement",
-                    requiredObservedAssertions: ["oracleAgreement:true", "oracleIndependence:ready"],
-                    suggestedActions: ["run_lvs_corpus_with_netgen_oracle"]
+                    requiredObservedAssertions: ["oracleAgreement:true", "oracleIndependence:ready"]
                 ),
                 Requirement(
                     requirementID: "match-verdict",
                     title: "Positive equivalence verdict",
-                    requiredObservedAssertions: ["verdict:match"],
-                    suggestedActions: ["add_positive_lvs_case"]
+                    requiredObservedAssertions: ["verdict:match"]
                 ),
                 Requirement(
                     requirementID: "mismatch-verdict",
                     title: "Negative equivalence verdict",
-                    requiredObservedAssertions: ["verdict:mismatch"],
-                    suggestedActions: ["add_negative_lvs_case"]
+                    requiredObservedAssertions: ["verdict:mismatch"]
                 ),
                 Requirement(
                     requirementID: "model-fault-diagnostic",
                     title: "Model fault diagnostic",
-                    requiredObservedAssertions: ["diagnosticRule:LVS_MODEL_MISMATCH"],
-                    suggestedActions: ["add_model_fault_lvs_case"]
+                    requiredObservedAssertions: ["diagnosticRule:LVS_MODEL_MISMATCH"]
                 ),
                 Requirement(
                     requirementID: "bounded-execution",
                     title: "Bounded execution",
-                    requiredObservedAssertions: ["durationBudget:within-budget", "cancellation:cancelled"],
-                    suggestedActions: ["run_lvs_bounded_execution_probes"]
+                    requiredObservedAssertions: ["durationBudget:within-budget", "cancellation:cancelled"]
                 ),
                 Requirement(
                     requirementID: "deterministic-result",
                     title: "Deterministic normalized result",
-                    requiredObservedAssertions: ["determinism:stable"],
-                    suggestedActions: ["run_lvs_determinism_probe"]
+                    requiredObservedAssertions: ["determinism:stable"]
                 ),
                 Requirement(
                     requirementID: "review-artifacts",
                     title: "Reviewable correspondence artifacts",
-                    requiredObservedAssertions: ["reportArtifact", "manifestArtifact", "correspondenceArtifact"],
-                    suggestedActions: ["retain_lvs_review_artifacts"]
+                    requiredObservedAssertions: ["reportArtifact", "manifestArtifact", "correspondenceArtifact"]
                 ),
                 Requirement(
                     requirementID: "layout-extraction",
@@ -82,8 +75,7 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
                     requiredObservedAssertions: [
                         "extractionArtifact",
                         "extractionSemanticReadiness:ready",
-                    ],
-                    suggestedActions: ["run_native_gds_lvs_case"]
+                    ]
                 ),
                 Requirement(
                     requirementID: "sky130-digital-cell-matrix",
@@ -93,8 +85,7 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
                         "oracleAgreement:true",
                         "verdict:match",
                     ],
-                    minimumCaseCount: 20,
-                    suggestedActions: ["run_sky130_digital_cell_matrix"]
+                    minimumCaseCount: 20
                 ),
                 Requirement(
                     requirementID: "sky130-foundry-device-deck",
@@ -109,22 +100,19 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
                         "devicePolicyRule:permute",
                         "devicePolicyRule:property",
                     ],
-                    minimumCaseCount: 20,
-                    suggestedActions: ["run_sky130_foundry_device_deck_matrix"]
+                    minimumCaseCount: 20
                 ),
                 Requirement(
                     requirementID: "hierarchy-matrix",
                     title: "Nested hierarchy matrix",
                     requiredObservedAssertions: ["hierarchyDepth:1"],
-                    minimumCaseCount: 5,
-                    suggestedActions: ["run_hierarchical_lvs_matrix"]
+                    minimumCaseCount: 5
                 ),
                 Requirement(
                     requirementID: "analog-structure-matrix",
                     title: "Analog structure matrix",
                     requiredObservedAssertions: ["structureClass:analog"],
-                    minimumCaseCount: 10,
-                    suggestedActions: ["run_analog_structure_lvs_matrix"]
+                    minimumCaseCount: 10
                 ),
             ]
         )
@@ -206,20 +194,17 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
         public let title: String
         public let requiredObservedAssertions: [String]
         public let minimumCaseCount: Int
-        public let suggestedActions: [String]
 
         public init(
             requirementID: String,
             title: String,
             requiredObservedAssertions: [String],
-            minimumCaseCount: Int = 1,
-            suggestedActions: [String] = []
+            minimumCaseCount: Int = 1
         ) {
             self.requirementID = requirementID
             self.title = title
             self.requiredObservedAssertions = Self.normalized(requiredObservedAssertions)
             self.minimumCaseCount = minimumCaseCount
-            self.suggestedActions = Self.normalized(suggestedActions)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -227,7 +212,6 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
             case title
             case requiredObservedAssertions
             case minimumCaseCount
-            case suggestedActions
         }
 
         public init(from decoder: Decoder) throws {
@@ -239,10 +223,6 @@ public struct LVSCorpusCoverageAuditPolicy: Sendable, Hashable, Codable {
                 forKey: .requiredObservedAssertions
             ))
             minimumCaseCount = try container.decode(Int.self, forKey: .minimumCaseCount)
-            suggestedActions = Self.normalized(try container.decode(
-                [String].self,
-                forKey: .suggestedActions
-            ))
         }
 
         private static func normalized(_ values: [String]) -> [String] {

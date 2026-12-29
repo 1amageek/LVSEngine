@@ -186,8 +186,10 @@ extension LVSCLIOptionsTests {
         """.utf8)
         let invalidThreshold = Data("""
         {
-          "schemaVersion": 3,
+          "schemaVersion": 4,
           "policyID": "test-policy",
+          "requirePassingAssessment": false,
+          "requireOracleAgreement": false,
           "minimumCaseCount": 0,
           "requirements": [
             {
@@ -220,7 +222,7 @@ extension LVSCLIOptionsTests {
             JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
         )
 
-        #expect(object["schemaVersion"] as? Int == 3)
+        #expect(object["schemaVersion"] as? Int == 4)
         #expect(object["requirePassingAssessment"] as? Bool == false)
         #expect(object["requireQualifiedCorpus"] == nil)
     }

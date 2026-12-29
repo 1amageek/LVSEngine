@@ -905,6 +905,40 @@ struct LayoutGDSLVSBackendTests {
         #expect(execution.result.passed, "\(execution.result.diagnostics.map(\.message))")
     }
 
+    @Test func blockedSearchReportsAppliedLimits() async throws {
+        let root = try makeRoot()
+        defer { removeTemporaryDirectory(root) }
+
+        let execution = try await LayoutGDSLVSBackend().run(LVSRequest(
+            layoutGDSURL: try writeInverterLayout(in: root),
+            schematicNetlistURL: try writeSchematic(
+                """
+                .subckt top in out vdd vss
+                M1 out in vdd vdd pmos W=2u L=0.18u
+                M2 out in vss vss nmos W=2u L=0.18u
+                .ends
+                """,
+                in: root
+            ),
+            topCell: "TOP",
+            technologyURL: try writeTech(in: root),
+            extractionProfileURL: try writeExtractionProfile(in: root),
+            extractionDeckURL: try writeExtractionDeck(in: root),
+            workingDirectory: root,
+            options: LVSOptions(timeoutSeconds: 60, maximumSearchStates: 11, maximumSearchDepth: 1)
+        ))
+
+        #expect(execution.result.verdict == .blocked)
+        let diagnostic = try #require(
+            execution.result.diagnostics.first { $0.ruleID == "LVS_GRAPH_MATCH_BLOCKED" }
+        )
+        #expect(diagnostic.rawLine.hasPrefix(
+            "reasons=match_depth_budget_exceeded states=0 maximumSearchStates=11 maximumSearchDepth=1 "
+        ))
+        #expect(diagnostic.rawLine.hasSuffix(" timeoutSeconds=60.0"))
+        #expect(try ProposalKeyScanner.proposalKeys(in: execution.result).isEmpty)
+    }
+
     @Test func matchingHierarchicalGeneratedInverterPasses() async throws {
         let root = try makeRoot()
         defer { removeTemporaryDirectory(root) }

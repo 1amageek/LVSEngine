@@ -38,7 +38,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
             implementationScope: assessment.implementationScope,
             oracleScopes: assessment.oracleIdentities,
             intent: LVSEvidenceIntent(
-                summary: "Expose retained LVS corpus observations as decision material.",
+                summary: "Expose retained LVS corpus observations as evidence.",
                 designContext: "LVS corpus assessment with connectivity, model, parameter, port, policy, extraction, and oracle gates.",
                 requestedObservations: [
                     "corpus-readiness",
@@ -50,7 +50,6 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                     "layout-extraction",
                     "oracle-agreement",
                     "observed-assertion-coverage",
-                    "policy-repair-diagnostics",
                 ]
             ),
             inputs: inputs,
@@ -75,7 +74,6 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 reportSHA256: reportSHA256,
                 diagnostics: diagnostics
             ),
-            decisionHints: decisionHints(diagnostics: diagnostics, report: report),
             observedAssertions: report.summary.observedAssertionCounts.keys.sorted(),
             relatedEvidenceIDs: ["lvs-corpus:\(URL(filePath: reportPath).deletingPathExtension().lastPathComponent)"]
         )
@@ -286,8 +284,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                     component: "lvs-evidence-artifacts",
                     status: .blocked,
                     reason: "One or more LVS corpus evidence identifiers or artifact references are not safe to trust.",
-                    artifactIDs: [reportArtifactID].compactMap { $0 },
-                    suggestedActions: artifactIntegritySuggestedActions()
+                    artifactIDs: [reportArtifactID].compactMap { $0 }
                 ),
             ]
         let caseCount = report.caseCount
@@ -297,8 +294,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                     component: "lvs-corpus-evidence",
                     status: .unknown,
                     reason: "The corpus report contains no cases.",
-                    artifactIDs: [reportArtifactID].compactMap { $0 },
-                    suggestedActions: ["add_lvs_corpus_cases"]
+                    artifactIDs: [reportArtifactID].compactMap { $0 }
                 )
             ] + artifactIntegrityReadiness
         }
@@ -308,11 +304,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                     component: "lvs-corpus-evidence",
                     status: .blocked,
                     reason: "Every primary LVS corpus case failed before usable diagnostics were produced.",
-                    artifactIDs: [reportArtifactID].compactMap { $0 },
-                    suggestedActions: [
-                        "inspect_lvs_backend_logs",
-                        "verify_lvs_netlists_and_policy_inputs",
-                    ]
+                    artifactIDs: [reportArtifactID].compactMap { $0 }
                 )
             ] + artifactIntegrityReadiness
         }
@@ -330,10 +322,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
             reason: assessment.implementationScope == nil
                 ? "The corpus does not resolve to one complete implementation, build, algorithm, process, and deck scope."
                 : "The corpus resolves to one complete implementation assessment scope.",
-            artifactIDs: [reportArtifactID].compactMap { $0 },
-            suggestedActions: assessment.implementationScope == nil
-                ? ["retain_lvs_implementation_identity", "split_lvs_corpus_by_assessment_scope"]
-                : []
+            artifactIDs: [reportArtifactID].compactMap { $0 }
         ))
         if artifactRefs.contains(where: { $0.kind == "extracted-layout-netlist" }) {
             values.append(LVSEvidenceReadiness(
@@ -349,17 +338,13 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 status: oracleReady ? .ready : .blocked,
                 reason: oracleReady
                     ? "Independent oracle comparison evidence is available and agreed."
-                    : "One or more oracle cases are blocked, non-independent, inconsistent, or disagree.",
-                suggestedActions: oracleReady
-                    ? []
-                    : ["inspect_lvs_oracle_readiness", "run_lvs_corpus_with_independent_oracle"]
+                    : "One or more oracle cases are blocked, non-independent, inconsistent, or disagree."
             ))
         } else {
             values.append(LVSEvidenceReadiness(
                 component: "lvs-oracle-comparison",
                 status: .unknown,
-                reason: "No oracle comparison cases are present in this corpus report.",
-                suggestedActions: ["run_lvs_corpus_with_oracle_backend_when_benchmarking"]
+                reason: "No oracle comparison cases are present in this corpus report."
             ))
         }
         return values + artifactIntegrityReadiness
@@ -495,8 +480,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 severity: .error,
                 category: category(assessmentCode: failure.code),
                 message: failure.message,
-                artifactIDs: ["lvs-corpus-report"],
-                suggestedActions: suggestedActions(category: category(assessmentCode: failure.code))
+                artifactIDs: ["lvs-corpus-report"]
             ))
         }
         if assessment.implementationScope == nil {
@@ -505,8 +489,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 severity: .error,
                 category: "artifact_integrity",
                 message: "The LVS corpus cannot be bound to one complete implementation assessment scope.",
-                artifactIDs: ["lvs-corpus-report"],
-                suggestedActions: ["retain_lvs_implementation_identity", "split_lvs_corpus_by_assessment_scope"]
+                artifactIDs: ["lvs-corpus-report"]
             ))
         }
         if assessment.nonIndependentOracleCaseCount > 0 {
@@ -515,8 +498,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 severity: .error,
                 category: "oracle_independence",
                 message: "One or more LVS oracle cases do not have an independent implementation identity.",
-                artifactIDs: ["lvs-corpus-report"],
-                suggestedActions: ["run_lvs_corpus_with_independent_oracle", "inspect_lvs_oracle_identity"]
+                artifactIDs: ["lvs-corpus-report"]
             ))
         }
         for context in contexts {
@@ -542,8 +524,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "primary_execution",
                 message: executionError,
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "primary_execution")
+                artifactIDs: artifactIDs
             ))
         }
         if !result.expectationMatched {
@@ -553,8 +534,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "expectation_mismatch",
                 message: "Expected LVS pass state or active rule IDs did not match observed native LVS output.",
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "expectation_mismatch")
+                artifactIDs: artifactIDs
             ))
         }
         if !result.durationBudgetPassed {
@@ -564,8 +544,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "duration_budget",
                 message: "The LVS case exceeded its expected duration budget.",
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "duration_budget")
+                artifactIDs: artifactIDs
             ))
         }
         for (index, ruleID) in result.actualActiveErrorRuleIDs.enumerated() {
@@ -577,8 +556,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 message: "Active LVS error rule \(ruleID) was observed.",
                 caseID: context.payloadCaseID,
                 ruleID: ruleID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: category)
+                artifactIDs: artifactIDs
             ))
         }
         for (index, reason) in result.failureReasons.enumerated() {
@@ -598,8 +576,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 schematicValue: fields.schematicValue,
                 layoutPorts: fields.layoutPorts,
                 schematicPorts: fields.schematicPorts,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: category)
+                artifactIDs: artifactIDs
             ))
         }
         if let oracle = result.oracleResult {
@@ -620,8 +597,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "oracle_readiness",
                 message: oracle.readinessDiagnostics.joined(separator: "; "),
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "oracle_readiness")
+                artifactIDs: artifactIDs
             ))
         }
         if let executionError = oracle.executionError {
@@ -631,8 +607,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "oracle_execution",
                 message: executionError,
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "oracle_execution")
+                artifactIDs: artifactIDs
             ))
         }
         if !oracle.agreementPassed {
@@ -642,8 +617,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "oracle_agreement",
                 message: "Native LVS and oracle LVS did not agree for this case.",
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: "oracle_agreement")
+                artifactIDs: artifactIDs
             ))
         }
         for (index, integrityDiagnostic) in oracle.integrityDiagnostics.enumerated() {
@@ -653,8 +627,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: "artifact_integrity",
                 message: integrityDiagnostic.message,
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: integrityDiagnostic.suggestedActions
+                artifactIDs: artifactIDs
             ))
         }
         for (index, reason) in oracle.failureReasons.enumerated() {
@@ -665,8 +638,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 category: category,
                 message: reason,
                 caseID: context.payloadCaseID,
-                artifactIDs: artifactIDs,
-                suggestedActions: suggestedActions(category: category)
+                artifactIDs: artifactIDs
             ))
         }
     }
@@ -737,36 +709,6 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
             evidenceCount: evidenceCount,
             limitationCount: diagnostics.count
         )
-    }
-
-    private func decisionHints(
-        diagnostics: [LVSEvidenceDiagnostic],
-        report: LVSCorpusReport
-    ) -> [LVSEvidenceDecisionHint] {
-        if diagnostics.isEmpty {
-            return [
-                LVSEvidenceDecisionHint(
-                    hintID: "lvs-corpus-evidence-ready",
-                    priority: .low,
-                    summary: "Submit the complete LVS corpus evidence to the external trust gate.",
-                    suggestedActions: ["evaluate_lvs_evidence_trust"]
-                )
-            ]
-        }
-        var groups: [String: [LVSEvidenceDiagnostic]] = [:]
-        for diagnostic in diagnostics {
-            groups[diagnostic.category, default: []].append(diagnostic)
-        }
-        return groups.keys.sorted().map { category in
-            let groupedDiagnostics = groups[category] ?? []
-            return LVSEvidenceDecisionHint(
-                hintID: "lvs:\(category)",
-                priority: priority(category: category, report: report),
-                summary: summary(category: category, count: groupedDiagnostics.count),
-                diagnosticIDs: groupedDiagnostics.map(\.diagnosticID),
-                suggestedActions: suggestedActions(category: category)
-            )
-        }
     }
 
     private func summaryMetrics(_ report: LVSCorpusReport) -> [String: Double] {
@@ -1036,8 +978,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
             severity: .error,
             category: "artifact_integrity",
             message: reason,
-            caseID: caseID,
-            suggestedActions: artifactIntegritySuggestedActions()
+            caseID: caseID
         )
     }
 
@@ -1054,16 +995,8 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
             category: "artifact_integrity",
             message: "The LVS corpus artifact reference '\(rawPath)' is not safe to trust: \(reason)",
             caseID: caseID,
-            componentSignature: rawPath,
-            suggestedActions: artifactIntegritySuggestedActions()
+            componentSignature: rawPath
         )
-    }
-
-    private func artifactIntegritySuggestedActions() -> [String] {
-        [
-            "inspect_lvs_corpus_artifact_paths",
-            "regenerate_lvs_corpus_report",
-        ]
     }
 
     private func sanitizedIdentifierToken(_ value: String) -> String {
@@ -1082,97 +1015,6 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
         return result.trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
     }
 
-    private func suggestedActions(category: String) -> [String] {
-        switch category {
-        case "artifact_integrity":
-            return artifactIntegritySuggestedActions()
-        case "primary_execution":
-            return ["inspect_lvs_backend_logs", "verify_lvs_netlists_and_policy_inputs"]
-        case "oracle_execution":
-            return ["inspect_lvs_oracle_logs", "verify_lvs_oracle_tool_configuration"]
-        case "oracle_readiness":
-            return ["inspect_lvs_oracle_readiness", "inspect_lvs_oracle_logs"]
-        case "oracle_independence":
-            return ["run_lvs_corpus_with_independent_oracle", "inspect_lvs_oracle_identity"]
-        case "oracle_agreement":
-            return ["compare_native_and_oracle_lvs_diagnostics", "inspect_lvs_policy_mapping"]
-        case "expectation_mismatch", "rule_set_mismatch":
-            return ["inspect_expected_lvs_rule_ids", "inspect_native_lvs_diagnostic_mapping"]
-        case "port_mismatch":
-            return ["inspect_layout_and_schematic_ports", "consider_terminal_equivalence_policy"]
-        case "model_mismatch":
-            return ["inspect_device_model_mapping", "consider_model_equivalence_policy"]
-        case "parameter_mismatch":
-            return ["inspect_device_parameters", "consider_parameter_tolerance_policy"]
-        case "component_count_mismatch":
-            return ["inspect_extracted_layout_netlist", "inspect_schematic_device_count"]
-        case "layout_extraction":
-            return ["inspect_extracted_layout_netlist", "verify_layout_extraction_policy"]
-        case "duration_budget":
-            return ["inspect_lvs_case_runtime_and_hierarchy"]
-        case "coverage_gap":
-            return ["add_missing_lvs_corpus_coverage"]
-        case "corpus_gate":
-            return ["inspect_failing_lvs_corpus_cases"]
-        default:
-            return ["inspect_lvs_corpus_diagnostics"]
-        }
-    }
-
-    private func priority(category: String, report: LVSCorpusReport) -> LVSEvidenceDecisionPriority {
-        switch category {
-        case "artifact_integrity", "primary_execution", "oracle_readiness", "oracle_execution", "oracle_independence":
-            return .high
-        case "oracle_agreement",
-             "coverage_gap",
-             "expectation_mismatch",
-             "rule_set_mismatch",
-             "port_mismatch",
-             "model_mismatch",
-             "parameter_mismatch",
-             "component_count_mismatch",
-             "corpus_gate":
-            return .medium
-        default:
-            return report.assessment.meetsCriteria ? .low : .medium
-        }
-    }
-
-    private func summary(category: String, count: Int) -> String {
-        switch category {
-        case "artifact_integrity":
-            return "\(count) LVS evidence artifact integrity issue(s) must be fixed before trusting this packet."
-        case "primary_execution":
-            return "\(count) primary LVS execution issue(s) need backend or input inspection."
-        case "oracle_execution":
-            return "\(count) LVS oracle execution issue(s) need oracle tool inspection."
-        case "oracle_readiness":
-            return "\(count) LVS oracle readiness issue(s) blocked benchmark comparison."
-        case "oracle_independence":
-            return "\(count) LVS oracle independence issue(s) prevent a passing corpus assessment."
-        case "oracle_agreement":
-            return "\(count) native-vs-oracle LVS agreement issue(s) need policy or extraction inspection."
-        case "coverage_gap":
-            return "\(count) LVS coverage gap(s) prevent a passing corpus assessment."
-        case "expectation_mismatch", "rule_set_mismatch":
-            return "\(count) LVS expected-vs-observed diagnostic mismatch issue(s) need rule-ID inspection."
-        case "port_mismatch":
-            return "\(count) LVS port mismatch issue(s) need terminal or connectivity inspection."
-        case "model_mismatch":
-            return "\(count) LVS model mismatch issue(s) need model policy inspection."
-        case "parameter_mismatch":
-            return "\(count) LVS parameter mismatch issue(s) need parameter policy inspection."
-        case "component_count_mismatch":
-            return "\(count) LVS component count mismatch issue(s) need extracted netlist inspection."
-        case "duration_budget":
-            return "\(count) LVS duration budget issue(s) need runtime inspection."
-        case "corpus_gate":
-            return "\(count) LVS corpus gate issue(s) prevent a passing corpus assessment."
-        default:
-            return "\(count) LVS diagnostic issue(s) need inspection."
-        }
-    }
-
     private func reportDigestDiagnostics(reportSHA256: String?) -> [LVSEvidenceDiagnostic] {
         guard !Self.isValidSHA256(reportSHA256) else { return [] }
         return [
@@ -1181,8 +1023,7 @@ public struct LVSCorpusEvidencePacketBuilder: Sendable {
                 severity: .error,
                 category: "artifact_integrity",
                 message: "The LVS corpus report is missing a valid SHA-256 digest.",
-                artifactIDs: ["lvs-corpus-report"],
-                suggestedActions: ["recompute_lvs_evidence_artifact_hash", "regenerate_lvs_evidence_packet"]
+                artifactIDs: ["lvs-corpus-report"]
             ),
         ]
     }

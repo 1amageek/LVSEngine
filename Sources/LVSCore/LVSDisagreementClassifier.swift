@@ -22,7 +22,6 @@ public struct LVSDisagreementClassification: Sendable, Hashable, Codable {
     public let policyReasonCodes: [String]
     public let policySourceLines: [String]
     public let artifactPaths: [String]
-    public let suggestedActions: [String]
 
     public init(
         classificationID: String,
@@ -37,8 +36,7 @@ public struct LVSDisagreementClassification: Sendable, Hashable, Codable {
         diagnosticRuleIDs: [String] = [],
         policyReasonCodes: [String] = [],
         policySourceLines: [String] = [],
-        artifactPaths: [String] = [],
-        suggestedActions: [String] = []
+        artifactPaths: [String] = []
     ) {
         self.classificationID = classificationID
         self.kind = kind
@@ -53,7 +51,6 @@ public struct LVSDisagreementClassification: Sendable, Hashable, Codable {
         self.policyReasonCodes = policyReasonCodes
         self.policySourceLines = policySourceLines
         self.artifactPaths = artifactPaths
-        self.suggestedActions = suggestedActions
     }
 }
 
@@ -105,12 +102,7 @@ public struct LVSDisagreementClassifier: Sendable {
                 oracleBackendID: oracleBackendID,
                 diagnostics: toolReadinessDiagnostics,
                 provenances: provenances,
-                policyReports: [],
-                suggestedActions: [
-                    "check_lvs_tool_readiness",
-                    "inspect_backend_selection",
-                    "install_or_configure_external_oracle",
-                ]
+                policyReports: []
             ))
         }
 
@@ -127,12 +119,7 @@ public struct LVSDisagreementClassifier: Sendable {
                 oracleBackendID: oracleBackendID,
                 diagnostics: extractionDiagnostics,
                 provenances: provenances,
-                policyReports: [],
-                suggestedActions: [
-                    "inspect_extracted_layout_netlist",
-                    "verify_layout_labels_and_device_recognition",
-                    "compare_extraction_artifacts",
-                ]
+                policyReports: []
             ))
         }
 
@@ -149,17 +136,12 @@ public struct LVSDisagreementClassifier: Sendable {
                 oracleBackendID: oracleBackendID,
                 diagnostics: netlistParsingDiagnostics,
                 provenances: provenances,
-                policyReports: [],
-                suggestedActions: [
-                    "inspect_layout_and_schematic_netlist_parse",
-                    "check_subckt_ports_and_includes",
-                    "normalize_spice_constructs",
-                ]
+                policyReports: []
             ))
         }
 
         if !policyDiagnostics.isEmpty
-            || policyReports.contains(where: isPolicyReportActionable) {
+            || policyReports.contains(where: hasUnappliedPolicyRules) {
             classifications.append(classification(
                 kind: .policyInterpretation,
                 reasonCodes: reasonCodes(
@@ -172,12 +154,7 @@ public struct LVSDisagreementClassifier: Sendable {
                 oracleBackendID: oracleBackendID,
                 diagnostics: policyDiagnostics,
                 provenances: provenances,
-                policyReports: policyReports,
-                suggestedActions: [
-                    "inspect_device_policy_application_report",
-                    "review_ignored_and_unobserved_policy_rules",
-                    "compare_native_policy_with_oracle_deck",
-                ]
+                policyReports: policyReports
             ))
         }
 
@@ -191,12 +168,7 @@ public struct LVSDisagreementClassifier: Sendable {
                 oracleBackendID: oracleBackendID,
                 diagnostics: diagnostics,
                 provenances: provenances,
-                policyReports: policyReports,
-                suggestedActions: [
-                    "inspect_lvs_mismatch_diagnostics",
-                    "compare_primary_and_oracle_reports",
-                    "decide_if_native_or_oracle_result_is_authoritative",
-                ]
+                policyReports: policyReports
             ))
         }
 
@@ -210,8 +182,7 @@ public struct LVSDisagreementClassifier: Sendable {
         oracleBackendID: String,
         diagnostics: [LVSDiagnostic],
         provenances: [LVSCorpusCaseProvenance],
-        policyReports: [LVSDevicePolicyApplicationReport],
-        suggestedActions: [String]
+        policyReports: [LVSDevicePolicyApplicationReport]
     ) -> LVSDisagreementClassification {
         LVSDisagreementClassification(
             classificationID: "lvs-disagreement-\(kind.rawValue)",
@@ -228,8 +199,7 @@ public struct LVSDisagreementClassifier: Sendable {
             policySourceLines: sortedUnique(policyReports.flatMap { report in
                 report.ignoredRules.compactMap(\.sourceLine) + report.unobservedRules.compactMap(\.sourceLine)
             }),
-            artifactPaths: artifactPaths(from: provenances),
-            suggestedActions: suggestedActions
+            artifactPaths: artifactPaths(from: provenances)
         )
     }
 
@@ -313,7 +283,7 @@ public struct LVSDisagreementClassifier: Sendable {
         containsAny(diagnosticTokens(diagnostic), needles: ["devicepolicy", "device policy", "policy"])
     }
 
-    private func isPolicyReportActionable(_ report: LVSDevicePolicyApplicationReport) -> Bool {
+    private func hasUnappliedPolicyRules(_ report: LVSDevicePolicyApplicationReport) -> Bool {
         report.status != .complete || report.ignoredRuleCount > 0 || report.unobservedRuleCount > 0
     }
 
@@ -323,7 +293,6 @@ public struct LVSDisagreementClassifier: Sendable {
             diagnostic.category,
             diagnostic.message,
             diagnostic.rawLine,
-            diagnostic.suggestedFix,
         ]
         .compactMap { $0?.lowercased() }
     }

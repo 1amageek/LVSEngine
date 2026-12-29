@@ -1,10 +1,11 @@
+/// Exports the operations that LVSEngine executes through a public entry point.
 public struct LVSActionDomainExporter: Sendable {
     public init() {}
 
     public func snapshot() -> LVSActionDomainSnapshot {
         LVSActionDomainSnapshot(
             domainID: "lvs-signoff",
-            ownerPackages: ["LVSEngine", "Xcircuite"],
+            ownerPackages: ["LVSEngine"],
             operations: [
                 runNativeLVSOperation(),
                 inspectFoundryDeckSemanticsOperation(),
@@ -14,8 +15,6 @@ public struct LVSActionDomainExporter: Sendable {
                 auditCorpusCoverageOperation(),
                 exportEvidenceOperation(),
                 exportEvidencePacketOperation(),
-                exportRepairHintsOperation(),
-                policyRepairOperation(),
                 waiverReviewOperation(),
             ]
         )
@@ -123,44 +122,9 @@ public struct LVSActionDomainExporter: Sendable {
             maturity: "implemented",
             inputRefs: ["lvs-corpus-report"],
             preconditions: ["corpus-report-readable"],
-            effects: ["agent-readable-lvs-evidence-packet-produced"],
+            effects: ["lvs-evidence-packet-produced"],
             producedArtifacts: ["lvs-evidence-packet"],
             verificationGates: ["corpus-readiness", "diagnostic-grounding", "artifact-integrity"],
-            reversible: true
-        )
-    }
-
-    private func exportRepairHintsOperation() -> LVSActionDomainOperation {
-        LVSActionDomainOperation(
-            operationID: "lvs.export-repair-hints",
-            maturity: "implemented",
-            inputRefs: ["lvs-report"],
-            preconditions: ["lvs-report-readable", "active-diagnostics-present"],
-            effects: ["lvs-repair-hints-produced"],
-            producedArtifacts: ["lvs-repair-hints"],
-            verificationGates: ["native-lvs", "artifact-integrity"],
-            reversible: true
-        )
-    }
-
-    private func policyRepairOperation() -> LVSActionDomainOperation {
-        LVSActionDomainOperation(
-            operationID: "lvs.policy-repair",
-            maturity: "implemented",
-            inputRefs: ["lvs-diagnostics", "schematic-netlist-ref", "xcircuite-project-state-ref"],
-            preconditions: ["auditable-policy-gap", "human-approval-required"],
-            effects: [
-                "xcircuite-model-or-terminal-equivalence-policy-updated",
-                "xcircuite-design-diff-written",
-            ],
-            producedArtifacts: [
-                "model-equivalence-policy",
-                "terminal-equivalence-policy",
-                "policy-artifact",
-                "design-diff",
-                "planning-problem",
-            ],
-            verificationGates: ["approval-gate", "native-lvs", "artifact-integrity"],
             reversible: true
         )
     }
@@ -169,11 +133,11 @@ public struct LVSActionDomainExporter: Sendable {
         LVSActionDomainOperation(
             operationID: "lvs.waiver-review",
             maturity: "implemented",
-            inputRefs: ["lvs-diagnostics", "waiver-policy", "schematic-netlist-ref", "layout-netlist-ref"],
-            preconditions: ["waiver-policy-readable", "diagnostic-equivalence-classified", "human-approval-required"],
-            effects: ["lvs-waiver-report-produced", "active-discrepancy-count-updated", "review-decision-recorded"],
-            producedArtifacts: ["lvs-waiver-report", "lvs-summary"],
-            verificationGates: ["approval-gate", "human-review", "artifact-integrity"],
+            inputRefs: ["lvs-report", "waiver-policy"],
+            preconditions: ["lvs-report-readable", "waiver-policy-readable"],
+            effects: ["lvs-waiver-report-produced"],
+            producedArtifacts: ["lvs-waiver-report"],
+            verificationGates: ["waiver-scope-validation", "artifact-integrity"],
             reversible: true
         )
     }

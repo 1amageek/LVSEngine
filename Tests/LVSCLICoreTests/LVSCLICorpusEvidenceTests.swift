@@ -298,8 +298,7 @@ extension LVSCLIOptionsTests {
       field: "diagnosticSummary",
       message: "Oracle summary required normalization.",
       observed: ["errorCount=1"],
-      canonical: ["errorCount=0"],
-      suggestedActions: ["regenerate_lvs_corpus_report"]
+      canonical: ["errorCount=0"]
     )
     let report = passingAssessmentReport(
       oracleIdentity: independentOracleIdentity(),
@@ -356,7 +355,7 @@ extension LVSCLIOptionsTests {
     let encodedPacket = try #require(
       JSONSerialization.jsonObject(with: JSONEncoder().encode(independentPacket)) as? [String: Any]
     )
-    #expect(encodedPacket["schemaVersion"] as? Int == 3)
+    #expect(encodedPacket["schemaVersion"] as? Int == 4)
     #expect(encodedPacket["implementationScope"] is [String: Any])
     #expect(encodedPacket["qualificationScope"] == nil)
 
@@ -376,7 +375,7 @@ extension LVSCLIOptionsTests {
     )
   }
 
-  @Test func corpusEvidencePacketBuildsAgentDecisionMaterial() throws {
+  @Test func corpusEvidencePacketRetainsObservedFacts() throws {
     let report = failingLVSCorpusReport()
     let reportSHA256 = String(repeating: "a", count: 64)
 
@@ -426,11 +425,6 @@ extension LVSCLIOptionsTests {
       packet.normalizedViews.contains {
         $0.summaryCounts["assessmentFindingCount"] == report.assessment.findings.count
           && $0.summaryCounts["qualificationFailureCount"] == nil
-      })
-    #expect(
-      packet.decisionHints.contains {
-        $0.hintID == "lvs:model_mismatch"
-          && $0.suggestedActions.contains("consider_model_equivalence_policy")
       })
     #expect(packet.confidence.level == .low)
   }
@@ -500,15 +494,7 @@ extension LVSCLIOptionsTests {
         reason: "Broken packet",
         evidenceCount: -1,
         limitationCount: -1
-      ),
-      decisionHints: [
-        LVSEvidenceDecisionHint(
-          hintID: "hint-a",
-          priority: .high,
-          summary: "Review missing diagnostic.",
-          diagnosticIDs: ["missing-diagnostic"]
-        ),
-      ]
+      )
     )
 
     let issues = packet.validateIntegrity()
@@ -523,11 +509,10 @@ extension LVSCLIOptionsTests {
     #expect(issueCodes.contains("lvs_evidence_non_finite_metric_value"))
     #expect(issueCodes.contains("lvs_evidence_negative_metric_count"))
     #expect(issueCodes.contains("lvs_evidence_duplicate_diagnostic_id"))
-    #expect(issueCodes.contains("lvs_evidence_dangling_diagnostic_reference"))
     #expect(issueCodes.contains("lvs_evidence_negative_confidence_evidence_count"))
     #expect(issueCodes.contains("lvs_evidence_negative_confidence_limitation_count"))
     #expect(issues.allSatisfy { !$0.fieldPath.isEmpty })
-    #expect(issues.allSatisfy { !$0.suggestedActions.isEmpty })
+    #expect(issues.allSatisfy { !$0.message.isEmpty })
   }
 
   @Test func corpusEvidencePacketQuarantinesUnsafeArtifactPaths() throws {
@@ -581,9 +566,9 @@ extension LVSCLIOptionsTests {
       })
     #expect(packet.confidence.level == .low)
     #expect(
-      packet.decisionHints.contains {
-        $0.hintID == "lvs:artifact_integrity"
-          && $0.suggestedActions.contains("inspect_lvs_corpus_artifact_paths")
+      packet.diagnostics.contains {
+        $0.diagnosticID == "lvs-case:case-safe:manifestPath:artifact-integrity"
+          && $0.message.contains("path is outside the allowed LVS corpus artifact root")
       })
   }
 
@@ -621,7 +606,7 @@ extension LVSCLIOptionsTests {
     #expect(packet.confidence.level == .low)
   }
 
-  @Test func evidencePacketCLIExportsFailedCorpusAsDecisionMaterial() async throws {
+  @Test func evidencePacketCLIExportsFailedCorpusFacts() async throws {
     let root = try makeTemporaryDirectory()
     defer { removeTemporaryDirectory(root) }
     let reportURL = root.appending(path: "lvs-corpus-report.json")
@@ -641,7 +626,11 @@ extension LVSCLIOptionsTests {
     )
     #expect(packet.packetID == "lvs-evidence-release")
     #expect(packet.diagnostics.contains { $0.category == "model_mismatch" })
-    #expect(packet.decisionHints.contains { $0.hintID == "lvs:oracle_readiness" })
+    #expect(
+      packet.diagnostics.contains {
+        $0.category == "oracle_readiness"
+          && $0.message == "Netgen LVS oracle is not available for this case."
+      })
     #expect(packet.validateIntegrity().isEmpty)
   }
 

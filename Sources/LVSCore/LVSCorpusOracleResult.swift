@@ -10,7 +10,6 @@ public struct LVSCorpusOracleIntegrityDiagnostic: Sendable, Hashable, Codable {
     public let message: String
     public let observed: [String]
     public let canonical: [String]
-    public let suggestedActions: [String]
 
     public init(
         severity: Severity,
@@ -18,8 +17,7 @@ public struct LVSCorpusOracleIntegrityDiagnostic: Sendable, Hashable, Codable {
         field: String,
         message: String,
         observed: [String],
-        canonical: [String],
-        suggestedActions: [String]
+        canonical: [String]
     ) {
         self.severity = severity
         self.code = code
@@ -27,7 +25,6 @@ public struct LVSCorpusOracleIntegrityDiagnostic: Sendable, Hashable, Codable {
         self.message = message
         self.observed = observed
         self.canonical = canonical
-        self.suggestedActions = suggestedActions.filter { !$0.isEmpty }
     }
 }
 
@@ -180,11 +177,7 @@ public struct LVSCorpusOracleResult: Sendable, Hashable, Codable {
                 field: "activeErrorRuleIDs",
                 message: "Oracle active error rule IDs were normalized from diagnostics.",
                 observed: normalizedObservedRuleIDs,
-                canonical: canonicalRuleIDs,
-                suggestedActions: [
-                    "regenerate_lvs_corpus_report",
-                    "inspect_oracle_diagnostics",
-                ]
+                canonical: canonicalRuleIDs
             ))
         }
         if diagnosticSummary != canonicalSummary {
@@ -194,11 +187,7 @@ public struct LVSCorpusOracleResult: Sendable, Hashable, Codable {
                 field: "diagnosticSummary",
                 message: "Oracle diagnostic summary was normalized from diagnostics.",
                 observed: summaryTokens(diagnosticSummary),
-                canonical: summaryTokens(canonicalSummary),
-                suggestedActions: [
-                    "regenerate_lvs_corpus_report",
-                    "compare_oracle_summary_with_diagnostics",
-                ]
+                canonical: summaryTokens(canonicalSummary)
             ))
         }
         return (

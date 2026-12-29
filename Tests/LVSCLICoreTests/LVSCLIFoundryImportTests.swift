@@ -4,16 +4,6 @@ import LVSCore
 import LVSCLICore
 
 extension LVSCLIOptionsTests {
-@Test func repairHintsOptionsParseReportAndJSONFlag() throws {
-    let options = try LVSRepairHintsCLIOptions(arguments: [
-        "--repair-hints-from-report", "/tmp/lvs-report.json",
-        "--json",
-    ])
-
-    #expect(options.reportURL.path(percentEncoded: false) == "/tmp/lvs-report.json")
-    #expect(options.emitJSON)
-}
-
 @Test func foundryDeckSemanticsCLIPassesWithNetgenDeckOnly() async throws {
     let root = try makeTemporaryDirectory()
     defer { removeTemporaryDirectory(root) }
@@ -181,5 +171,4 @@ extension LVSCLIOptionsTests {
     #expect(report.status == .blocked)
     #expect(report.importedDeviceCount == 0)
 }
-
 }

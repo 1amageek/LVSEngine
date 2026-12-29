@@ -4,7 +4,7 @@ public enum LVSCorpusCoverageAuditStatus: String, Sendable, Hashable, Codable {
 }
 
 public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public let schemaVersion: Int
     public let auditID: String
@@ -14,7 +14,6 @@ public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
     public let summary: Summary
     public let observedAssertions: [String]
     public let missingRequirements: [MissingRequirement]
-    public let suggestedActions: [SuggestedAction]
 
     public init(
         schemaVersion: Int = LVSCorpusCoverageAudit.currentSchemaVersion,
@@ -24,8 +23,7 @@ public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
         reportPath: String? = nil,
         summary: Summary,
         observedAssertions: [String],
-        missingRequirements: [MissingRequirement] = [],
-        suggestedActions: [SuggestedAction] = []
+        missingRequirements: [MissingRequirement] = []
     ) {
         self.schemaVersion = schemaVersion
         self.auditID = auditID
@@ -36,9 +34,6 @@ public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
         self.observedAssertions = Array(Set(observedAssertions.filter { !$0.isEmpty })).sorted()
         self.missingRequirements = missingRequirements.sorted { lhs, rhs in
             lhs.requirementID < rhs.requirementID
-        }
-        self.suggestedActions = suggestedActions.sorted { lhs, rhs in
-            lhs.actionID < rhs.actionID
         }
     }
 
@@ -98,7 +93,6 @@ public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
         public let observedCaseCount: Int
         public let requiredCaseCount: Int
         public let reason: String
-        public let suggestedActions: [String]
 
         public init(
             requirementID: String,
@@ -106,27 +100,13 @@ public struct LVSCorpusCoverageAudit: Sendable, Hashable, Codable {
             missingAssertions: [String],
             observedCaseCount: Int,
             requiredCaseCount: Int,
-            reason: String,
-            suggestedActions: [String]
+            reason: String
         ) {
             self.requirementID = requirementID
             self.title = title
             self.missingAssertions = Array(Set(missingAssertions.filter { !$0.isEmpty })).sorted()
             self.observedCaseCount = observedCaseCount
             self.requiredCaseCount = requiredCaseCount
-            self.reason = reason
-            self.suggestedActions = Array(Set(suggestedActions.filter { !$0.isEmpty })).sorted()
-        }
-    }
-
-    public struct SuggestedAction: Sendable, Hashable, Codable {
-        public let actionID: String
-        public let requirementID: String
-        public let reason: String
-
-        public init(actionID: String, requirementID: String, reason: String) {
-            self.actionID = actionID
-            self.requirementID = requirementID
             self.reason = reason
         }
     }
